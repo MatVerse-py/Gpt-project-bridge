@@ -61,6 +61,7 @@ def canonical_key(key: Any) -> str:
 def contract_hash(contract: Mapping[str, str]) -> str:
     required = {
         "ontology_hash",
+        "transition_hash",
         "policy_hash",
         "task_hash",
         "rubric_hash",
