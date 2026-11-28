@@ -6,14 +6,27 @@ from conftest import auth_request
 
 def _register_contract(client):
     values = {}
-    for kind, field in [
-        ("ontology", "ontology_hash"),
-        ("policy", "policy_hash"),
-        ("task", "task_hash"),
-        ("rubric", "rubric_hash"),
-        ("memory_policy", "memory_policy_hash"),
-    ]:
-        content = {"kind": kind, "version": 1}
+    artifacts = [
+        ("ontology", "ontology_hash", {
+            "ontology_id": "matverse.model-bridge",
+            "version": "1",
+            "allowed_actions": ["COMMIT", "PROVIDER_EXPOSURE"],
+        }),
+        ("policy", "policy_hash", {"kind": "policy", "version": 1}),
+        ("task", "task_hash", {"kind": "task", "version": 1}),
+        ("rubric", "rubric_hash", {"kind": "rubric", "version": 1}),
+        ("memory_policy", "memory_policy_hash", {"kind": "memory_policy", "version": 1}),
+        ("transition", "transition_hash", {
+            "transition_id": "matverse.model-bridge.lifecycle",
+            "version": "1",
+            "transitions": [
+                {"action": "COMMIT", "from_state": "UNINITIALIZED", "to_state": "SESSION_CREATED"},
+                {"action": "PROVIDER_EXPOSURE", "from_state": "SESSION_OPEN", "to_state": "HANDOFF_PENDING"},
+                {"action": "PROVIDER_EXPOSURE", "from_state": "HANDOFF_PENDING", "to_state": "DISPATCHING"},
+            ],
+        }),
+    ]
+    for kind, field, content in artifacts:
         response = auth_request(client, "admin", "POST", "/registry/contracts", {"kind": kind, "version": "1.0.0", "content": content})
         assert response.status_code == 200, response.text
         assert response.json()["artifact_hash"] == stable_hash(content)
@@ -60,11 +73,11 @@ def test_contract_hashes_must_resolve_to_registry(client):
             {"participant_id": "gpt", "provider": "openai", "model": "a"},
             {"participant_id": "local", "provider": "local", "model": "b"},
         ],
-        "contract": {key: "a" * 64 for key in ["ontology_hash", "policy_hash", "task_hash", "rubric_hash", "memory_policy_hash"]},
+        "contract": {key: "a" * 64 for key in ["ontology_hash", "transition_hash", "policy_hash", "task_hash", "rubric_hash", "memory_policy_hash"]},
     }
     response = auth_request(client, "admin", "POST", "/model-bridge/sessions", payload)
-    assert response.status_code == 409
-    assert "unregistered" in response.text
+    assert response.status_code == 403
+    assert response.json()["detail"]["decision"] == "HOLD"
 
 
 def test_cross_model_handoff_requires_authenticated_sender(client):
