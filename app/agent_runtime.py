@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .core import Decision, evaluate_hdb, omega_gate, stable_hash
+from .core import Decision, evaluate_hdb, stable_hash
 from .model_bridge import assert_transferable_state
 from .secret_plane import EnvironmentSecretVault, KeyAuthority, SecretDescriptor, SecretPlane, SecretPolicy, StorageClass
 
@@ -189,10 +189,12 @@ class AgentBroker:
     def invoke(self, payload: dict[str, Any], human: dict[str, Any] | None = None,
                *, allow_base44_write: bool = False) -> dict[str, Any]:
         text = validate_payload(payload)
-        decision, reason = omega_gate(hdb=evaluate_hdb(human), action="PROVIDER_EXPOSURE",
-                                     ontology_ok=True, signature_valid=True, transition_valid=True)
-        if decision is not Decision.PASS:
-            return {"decision": decision.value, "reason": reason, "executed": False}
+        # The authenticated Agent router validates ontology, transition and
+        # signature before invoking this transport adapter. Recheck HDB here
+        # immediately before any credential lease is requested.
+        hdb = evaluate_hdb(human)
+        if hdb.decision is not Decision.PASS:
+            return {"decision": hdb.decision.value, "reason": hdb.reason, "executed": False}
         s = self.settings
         if s.spec.transport == "external_handoff":
             return {"decision": "PASS", "status": "WAITING_EXTERNAL", "executed": False,

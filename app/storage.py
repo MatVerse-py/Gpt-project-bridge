@@ -164,6 +164,7 @@ def get_contract_artifact(artifact_hash: str) -> dict[str, Any] | None:
 def validate_contract_registry(contract: dict[str, str]) -> None:
     mapping = {
         "ontology_hash": "ontology",
+        "transition_hash": "transition",
         "policy_hash": "policy",
         "task_hash": "task",
         "rubric_hash": "rubric",
@@ -172,11 +173,17 @@ def validate_contract_registry(contract: dict[str, str]) -> None:
     missing: list[str] = []
     wrong: list[str] = []
     for field, kind in mapping.items():
-        artifact = get_contract_artifact(contract[field])
+        artifact_hash = contract.get(field)
+        if not isinstance(artifact_hash, str) or not artifact_hash:
+            missing.append(field)
+            continue
+        artifact = get_contract_artifact(artifact_hash)
         if artifact is None:
             missing.append(field)
         elif artifact["kind"] != kind:
             wrong.append(f"{field}:{artifact['kind']}!=expected:{kind}")
+        elif stable_hash(artifact.get("content")) != artifact_hash:
+            wrong.append(f"{field}:content_hash_mismatch")
     if missing or wrong:
         detail = []
         if missing:

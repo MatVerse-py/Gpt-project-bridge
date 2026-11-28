@@ -89,8 +89,11 @@ agent's hidden reasoning.
 
 ## Dispatch and completion
 
-Create a session through `/model-bridge/sessions` using the five existing immutable
-registry artifacts: ontology, policy, task, rubric and memory policy. Enroll the
+Create a session through `/model-bridge/sessions` using six immutable registry
+artifacts: ontology, transition, policy, task, rubric and memory policy. The ontology
+must authorize `COMMIT` and `PROVIDER_EXPOSURE`; the transition artifact must declare
+`UNINITIALIZED → SESSION_CREATED`, `SESSION_OPEN → HANDOFF_PENDING`, and
+`HANDOFF_PENDING → DISPATCHING` for their respective actions. Enroll the
 exact `agent_id`, provider and configured model/surface. Send a public handoff to
 that agent through the existing session route, then invoke:
 

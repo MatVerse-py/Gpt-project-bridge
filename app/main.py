@@ -60,7 +60,7 @@ class HumanData(BaseModel):
 
 class Ingress(BaseModel):
     payload: dict[str, Any]
-    action: Literal["READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH"] = "EXECUTE"
+    action: Literal["READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH", "PROVIDER_EXPOSURE"] = "EXECUTE"
     ontology_hash: str | None = Field(default=None, pattern=SHA256_PATTERN)
     transition_hash: str | None = Field(default=None, pattern=SHA256_PATTERN)
     source_state: str | None = Field(default=None, min_length=1, max_length=128)
@@ -86,6 +86,7 @@ class ModelRef(BaseModel):
 
 class FrozenContract(BaseModel):
     ontology_hash: str = Field(pattern=SHA256_PATTERN)
+    transition_hash: str = Field(pattern=SHA256_PATTERN)
     policy_hash: str = Field(pattern=SHA256_PATTERN)
     task_hash: str = Field(pattern=SHA256_PATTERN)
     rubric_hash: str = Field(pattern=SHA256_PATTERN)
@@ -258,21 +259,52 @@ def model_bridge_protocol() -> dict[str, Any]:
 
 @app.post("/model-bridge/sessions")
 def create_cross_model_session(req: ModelSessionCreate, principal: Principal = Depends(require_capability("session:create"))) -> dict[str, Any]:
-    hdb = evaluate_hdb(None)
-    decision, reason = omega_gate(hdb=hdb, action="COMMIT", ontology_ok=True, signature_valid=True, transition_valid=True)
-    if decision is not Decision.PASS:
-        raise HTTPException(status_code=403, detail={"decision": decision.value, "reason": reason})
     contract = req.contract.model_dump()
+    contract_validation = evaluate_ingress_contracts(
+        action="COMMIT",
+        ontology_hash=contract["ontology_hash"],
+        transition_hash=contract["transition_hash"],
+        source_state="UNINITIALIZED",
+        target_state="SESSION_CREATED",
+    )
+    signature_valid = isinstance(principal, Principal) and bool(principal.principal_id.strip())
+    decision, reason = omega_gate(
+        hdb=evaluate_hdb(None),
+        action="COMMIT",
+        ontology_ok=contract_validation.ontology_ok,
+        signature_valid=signature_valid,
+        transition_valid=contract_validation.transition_valid,
+    )
+    if decision is not Decision.PASS:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "decision": decision.value,
+                "reason": reason,
+                "contract_validation": contract_validation.as_dict(),
+            },
+        )
     frozen_contract_hash = contract_hash(contract)
     session_id = f"mbs_{uuid.uuid4().hex}"
     try:
-        created = create_model_session(session_id=session_id, protocol_version=PROTOCOL_VERSION, contract=contract, frozen_contract_hash=frozen_contract_hash, participants=[item.model_dump() for item in req.participants], created_by=principal.principal_id)
+        created = create_model_session(
+            session_id=session_id,
+            protocol_version=PROTOCOL_VERSION,
+            contract=contract,
+            frozen_contract_hash=frozen_contract_hash,
+            participants=[item.model_dump() for item in req.participants],
+            created_by=principal.principal_id,
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"decision": "PASS", "reason": reason, **created}
-
+    return {
+        "decision": "PASS",
+        "reason": reason,
+        "contract_validation": contract_validation.as_dict(),
+        **created,
+    }
 
 @app.get("/model-bridge/sessions/{session_id}")
 def fetch_cross_model_session(session_id: str, principal: Principal = Depends(require_capability("session:read"))) -> dict[str, Any]:
@@ -293,12 +325,56 @@ def create_cross_model_handoff(session_id: str, req: ModelHandoffCreate, princip
         assert_transferable_state(req.payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    session = get_model_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="model bridge session not found")
+    if session["contract_hash"] != req.expected_contract_hash:
+        raise HTTPException(status_code=409, detail="frozen contract hash mismatch")
+    participant_ids = {item["participant_id"] for item in session["participants"]}
+    if req.from_participant not in participant_ids or req.to_participant not in participant_ids:
+        raise HTTPException(status_code=403, detail="handoff participant is not enrolled in session")
+    if req.from_participant == req.to_participant:
+        raise HTTPException(status_code=422, detail="cross-model handoff requires distinct participants")
+    contract = session.get("contract") or {}
+    contract_validation = evaluate_ingress_contracts(
+        action="PROVIDER_EXPOSURE",
+        ontology_hash=contract.get("ontology_hash"),
+        transition_hash=contract.get("transition_hash"),
+        source_state="SESSION_OPEN",
+        target_state="HANDOFF_PENDING",
+    )
+    signature_valid = isinstance(principal, Principal) and bool(principal.principal_id.strip())
     hdb = evaluate_hdb(req.human.model_dump() if req.human else None)
-    decision, reason = omega_gate(hdb=hdb, action="PROVIDER_EXPOSURE", ontology_ok=True, signature_valid=True, transition_valid=True)
+    decision, reason = omega_gate(
+        hdb=hdb,
+        action="PROVIDER_EXPOSURE",
+        ontology_ok=contract_validation.ontology_ok,
+        signature_valid=signature_valid,
+        transition_valid=contract_validation.transition_valid,
+    )
     payload_hash = stable_hash(req.payload)
     if decision is not Decision.PASS:
-        receipt = append_event({"event_type": "MODEL_BRIDGE_HANDOFF_REJECTED", "session_id": session_id, "from_participant": req.from_participant, "to_participant": req.to_participant, "payload_hash": payload_hash, "contract_hash": req.expected_contract_hash, "gate": {"decision": decision.value, "reason": reason}}, decision.value)
-        return {"decision": decision.value, "reason": reason, "stored": False, "payload_hash": payload_hash, "receipt": receipt}
+        receipt = append_event(
+            {
+                "event_type": "MODEL_BRIDGE_HANDOFF_REJECTED",
+                "session_id": session_id,
+                "from_participant": req.from_participant,
+                "to_participant": req.to_participant,
+                "payload_hash": payload_hash,
+                "contract_hash": req.expected_contract_hash,
+                "gate": {"decision": decision.value, "reason": reason},
+                "contract_validation": contract_validation.as_dict(),
+            },
+            decision.value,
+        )
+        return {
+            "decision": decision.value,
+            "reason": reason,
+            "stored": False,
+            "payload_hash": payload_hash,
+            "receipt": receipt,
+            "contract_validation": contract_validation.as_dict(),
+        }
     try:
         handoff = append_model_handoff(session_id=session_id, from_participant=req.from_participant, to_participant=req.to_participant, parent_handoff_id=req.parent_handoff_id, payload=req.payload, expected_contract_hash=req.expected_contract_hash)
     except LookupError as exc:
@@ -307,7 +383,7 @@ def create_cross_model_handoff(session_id: str, req: ModelHandoffCreate, princip
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"decision": "PASS", "reason": reason, "stored": True, **handoff}
+    return {"decision": "PASS", "reason": reason, "stored": True, "contract_validation": contract_validation.as_dict(), **handoff}
 
 
 @app.get("/model-bridge/sessions/{session_id}/inbox/{participant_id}")

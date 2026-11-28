@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import zipfile
+
+import pytest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +43,29 @@ def static_settings(tmp_path: Path, *, write_token: str | None = None) -> Settin
         static_token="read-token",
         static_write_token=write_token,
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("oidc_issuer", "http://idp.example.com/"),
+        ("oidc_jwks_url", "http://idp.example.com/.well-known/jwks.json"),
+        ("oidc_issuer", "https://user:secret@idp.example.com/"),
+        ("oidc_jwks_url", "https://idp.example.com/jwks#fragment"),
+    ],
+)
+def test_oidc_requires_secure_issuer_and_jwks_urls(tmp_path: Path, field: str, value: str) -> None:
+    cfg = replace(
+        settings(tmp_path),
+        auth_mode="oidc",
+        public_base_url="https://vault.example.com",
+        oidc_issuer="https://idp.example.com/",
+        oidc_audience="projectvault",
+        oidc_jwks_url="https://idp.example.com/.well-known/jwks.json",
+    )
+    cfg = replace(cfg, **{field: value})
+    with pytest.raises(ValueError, match="HTTPS"):
+        cfg.validate()
 
 
 def sample_export(path: Path) -> None:

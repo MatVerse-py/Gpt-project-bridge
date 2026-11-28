@@ -35,23 +35,89 @@ def claude_response(text="public result",stop="end_turn"):
                        {"type":"text","text":text}],"usage":{"input_tokens":4,"output_tokens":2}}
 
 
-def session(client,agent="claude",model="claude-unit-model",provider="anthropic"):
+BRIDGE_ONTOLOGY = {
+    "ontology_id": "matverse.model-bridge",
+    "version": "1",
+    "allowed_actions": ["COMMIT", "PROVIDER_EXPOSURE"],
+}
+BRIDGE_TRANSITION = {
+    "transition_id": "matverse.model-bridge.lifecycle",
+    "version": "1",
+    "transitions": [
+        {"action": "COMMIT", "from_state": "UNINITIALIZED", "to_state": "SESSION_CREATED"},
+        {"action": "PROVIDER_EXPOSURE", "from_state": "SESSION_OPEN", "to_state": "HANDOFF_PENDING"},
+        {"action": "PROVIDER_EXPOSURE", "from_state": "HANDOFF_PENDING", "to_state": "DISPATCHING"},
+    ],
+}
+
+
+def register_contracts(client, *, ontology=None, transition=None):
+    artifacts = {
+        "ontology": ontology or BRIDGE_ONTOLOGY,
+        "policy": {"kind": "policy"},
+        "task": {"kind": "task"},
+        "rubric": {"kind": "rubric"},
+        "memory_policy": {"kind": "memory_policy"},
+        "transition": transition or BRIDGE_TRANSITION,
+    }
     hashes = {}
-    for kind in ("ontology","policy","task","rubric","memory_policy"):
-        r=auth_request(client,"admin","POST","/registry/contracts",
-                       {"kind":kind,"version":"agent-unit-test","content":{"kind":kind}})
-        assert r.status_code==200
-        hashes[kind+"_hash"]=r.json()["artifact_hash"]
-    r=auth_request(client,"admin","POST","/model-bridge/sessions",
-       {"participants":[{"participant_id":"gpt","provider":"openai","model":"gpt-unit"},
-                        {"participant_id":agent,"provider":provider,"model":model}],"contract":hashes})
-    assert r.status_code==200,r.text
-    s=r.json()
-    r=auth_request(client,"admin","POST",f"/model-bridge/sessions/{s['session_id']}/handoffs",
-       {"from_participant":"gpt","to_participant":agent,"expected_contract_hash":s["contract_hash"],"payload":PAYLOAD})
-    assert r.status_code==200,r.text
-    handoff=r.json().get("handoff",r.json())
-    return {"session_id":s["session_id"],"handoff_id":handoff["handoff_id"],"expected_contract_hash":s["contract_hash"]}
+    for kind, content in artifacts.items():
+        response = auth_request(
+            client,
+            "admin",
+            "POST",
+            "/registry/contracts",
+            {"kind": kind, "version": "agent-unit-test", "content": content},
+        )
+        assert response.status_code == 200, response.text
+        hashes[f"{kind}_hash"] = response.json()["artifact_hash"]
+    return hashes
+
+
+def session(
+    client,
+    agent="claude",
+    model="claude-unit-model",
+    provider="anthropic",
+    *,
+    ontology=None,
+    transition=None,
+):
+    hashes = register_contracts(client, ontology=ontology, transition=transition)
+    response = auth_request(
+        client,
+        "admin",
+        "POST",
+        "/model-bridge/sessions",
+        {
+            "participants": [
+                {"participant_id": "gpt", "provider": "openai", "model": "gpt-unit"},
+                {"participant_id": agent, "provider": provider, "model": model},
+            ],
+            "contract": hashes,
+        },
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()
+    handoff_response = auth_request(
+        client,
+        "admin",
+        "POST",
+        f"/model-bridge/sessions/{created['session_id']}/handoffs",
+        {
+            "from_participant": "gpt",
+            "to_participant": agent,
+            "expected_contract_hash": created["contract_hash"],
+            "payload": PAYLOAD,
+        },
+    )
+    assert handoff_response.status_code == 200, handoff_response.text
+    handoff = handoff_response.json().get("handoff", handoff_response.json())
+    return {
+        "session_id": created["session_id"],
+        "handoff_id": handoff["handoff_id"],
+        "expected_contract_hash": created["contract_hash"],
+    }
 
 
 def install_transport(monkeypatch,handler):
@@ -239,6 +305,123 @@ def test_configuration_drift_does_not_execute(client,monkeypatch):
     settings(monkeypatch)
     req=session(client,model="different-model")
     assert auth_request(client,"admin","POST","/agents/claude/invoke",req).status_code==403
+
+
+def test_model_session_blocks_ontology_without_commit_action(client):
+    hashes = register_contracts(
+        client,
+        ontology={
+            "ontology_id": "matverse.model-bridge",
+            "version": "1",
+            "allowed_actions": ["READ"],
+        },
+    )
+    response = auth_request(
+        client,
+        "admin",
+        "POST",
+        "/model-bridge/sessions",
+        {
+            "participants": [
+                {"participant_id": "gpt", "provider": "openai", "model": "gpt-unit"},
+                {"participant_id": "claude", "provider": "anthropic", "model": "claude-unit-model"},
+            ],
+            "contract": hashes,
+        },
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["decision"] == "BLOCK"
+
+
+def test_model_handoff_blocks_without_provider_exposure_transition(client):
+    transition = {
+        "transition_id": "matverse.model-bridge.lifecycle",
+        "version": "1",
+        "transitions": [
+            {"action": "COMMIT", "from_state": "UNINITIALIZED", "to_state": "SESSION_CREATED"},
+        ],
+    }
+    hashes = register_contracts(client, transition=transition)
+    created = auth_request(
+        client,
+        "admin",
+        "POST",
+        "/model-bridge/sessions",
+        {
+            "participants": [
+                {"participant_id": "gpt", "provider": "openai", "model": "gpt-unit"},
+                {"participant_id": "claude", "provider": "anthropic", "model": "claude-unit-model"},
+            ],
+            "contract": hashes,
+        },
+    )
+    assert created.status_code == 200, created.text
+    handoff = auth_request(
+        client,
+        "admin",
+        "POST",
+        f"/model-bridge/sessions/{created.json()['session_id']}/handoffs",
+        {
+            "from_participant": "gpt",
+            "to_participant": "claude",
+            "expected_contract_hash": created.json()["contract_hash"],
+            "payload": PAYLOAD,
+        },
+    )
+    assert handoff.status_code == 200, handoff.text
+    assert handoff.json()["decision"] == "BLOCK"
+    assert handoff.json()["stored"] is False
+
+
+def test_model_session_rejects_tampered_frozen_artifact(client):
+    hashes = register_contracts(client)
+    conn = storage._connect()
+    try:
+        conn.execute(
+            "UPDATE contract_artifacts SET content_json=? WHERE artifact_hash=?",
+            (storage._canonical_json({"kind": "policy", "tampered": True}), hashes["policy_hash"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    response = auth_request(
+        client,
+        "admin",
+        "POST",
+        "/model-bridge/sessions",
+        {
+            "participants": [
+                {"participant_id": "gpt", "provider": "openai", "model": "gpt-unit"},
+                {"participant_id": "claude", "provider": "anthropic", "model": "claude-unit-model"},
+            ],
+            "contract": hashes,
+        },
+    )
+    assert response.status_code == 409
+    assert "content_hash_mismatch" in response.text
+
+
+def test_agent_dispatch_holds_without_dispatching_transition(client, monkeypatch):
+    settings(monkeypatch)
+    calls = []
+    install_transport(
+        monkeypatch,
+        lambda request: (calls.append(request) or httpx.Response(200, json=claude_response())),
+    )
+    transition = {
+        "transition_id": "matverse.model-bridge.lifecycle",
+        "version": "1",
+        "transitions": [
+            {"action": "COMMIT", "from_state": "UNINITIALIZED", "to_state": "SESSION_CREATED"},
+            {"action": "PROVIDER_EXPOSURE", "from_state": "SESSION_OPEN", "to_state": "HANDOFF_PENDING"},
+        ],
+    }
+    req = session(client, transition=transition)
+    response = auth_request(client, "admin", "POST", "/agents/claude/invoke", req)
+    assert response.status_code == 200, response.text
+    assert response.json()["decision"] == "BLOCK"
+    assert response.json()["executed"] is False
+    assert calls == []
 
 
 def test_external_claude_reply_and_source_ack(client,monkeypatch):

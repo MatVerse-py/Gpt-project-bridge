@@ -31,6 +31,10 @@ git diff --check
 
 The ingress tests cover PASS/HOLD/BLOCK, hash-chain/replay, simulated persistence failure, a real SQLite insert failure with rollback, invalid HMAC, replayed nonce and insufficient capability. A module-local fixture forces the institutional remote state URL off **only during these tests**; production behavior remains unchanged.
 
-## Deferred issues
+## Contract and execution boundaries
 
-`ontology_ok=True` and `transition_valid=True` at the ingress call site require a separate contract/security investigation. `signature_valid=True` depends on upstream authenticated dependency execution but is not itself a per-request gate result. Do not claim they are validated here. External consumers and production rollout still require review. This patch does not prove exactly-once delivery or downstream execution.
+The ingress route resolves ontology and transition artifacts from the registry and derives signature validity from the authenticated principal. Its transition validator checks a declared contract edge; it does not prove the current state or the completion of an external action.
+
+The Capability Bridge follow-up applies the same rule to model-session creation, handoff creation and agent dispatch. Those routes now resolve registered ontology/transition artifacts, derive signature validity from the authenticated principal, and separately check session/handoff preconditions. The durable job claim moves the job to `DISPATCHING` and remains the concurrency boundary. `AgentBroker` rechecks HDB before requesting a credential lease and no longer asserts ontology or transition validity.
+
+These checks do not prove exactly-once external execution or successful provider-side completion. Reconcile uncertain provider outcomes before retrying.

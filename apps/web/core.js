@@ -294,9 +294,9 @@
     const taskHash = await sha256Hex(task);
     const artifacts = {
       ontology: {
-        schema: 'matverse.observable-task.v1',
-        state_boundary: 'explicit-observable-only',
-        forbidden_transfer: ['hidden_reasoning', 'private_memory', 'internal_prompts', 'credentials'],
+        ontology_id: 'matverse.model-bridge',
+        version: '1',
+        allowed_actions: ['COMMIT', 'PROVIDER_EXPOSURE'],
       },
       policy: {
         schema: 'matverse.provider-exposure.v1',
@@ -316,6 +316,15 @@
         persistence: 'explicit-only',
         provider_private_state: 'not-transferable',
         raw_source_context: 'not-implicitly-retained',
+      },
+      transition: {
+        transition_id: 'matverse.model-bridge.lifecycle',
+        version: '1',
+        transitions: [
+          { action: 'COMMIT', from_state: 'UNINITIALIZED', to_state: 'SESSION_CREATED' },
+          { action: 'PROVIDER_EXPOSURE', from_state: 'SESSION_OPEN', to_state: 'HANDOFF_PENDING' },
+          { action: 'PROVIDER_EXPOSURE', from_state: 'HANDOFF_PENDING', to_state: 'DISPATCHING' },
+        ],
       },
     };
     const hashes = {};

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from .auth import Principal, require_capability
 from .core import Decision, evaluate_hdb, omega_gate, stable_hash
+from .ingress_contracts import evaluate_ingress_contracts
 from . import storage
 from .agent_jobs import AgentConflict, claim_job, finish_job, get_job, update_job
 from .agent_runtime import AgentBroker, AgentConfigurationError, AgentProviderError, AgentSettings, agent_catalog, validate_payload
@@ -103,11 +104,34 @@ def invoke_agent(agent_id: str, req: AgentInvocation,
     if handoff is None: raise HTTPException(404,detail="pending agent handoff not found")
     if principal.principal_id not in {handoff["from_participant"],agent_id} and not principal.allows("agent:invoke:any"):
         raise HTTPException(403,detail="principal is not an endpoint of this handoff")
+    if handoff.get("contract_hash") != req.expected_contract_hash:
+        raise HTTPException(403, detail="handoff frozen contract hash mismatch")
+    if handoff.get("to_participant") != agent_id or handoff.get("status") != "PENDING":
+        raise HTTPException(409, detail="handoff is not pending for the selected agent")
+    contract = session.get("contract") or {}
+    contract_validation = evaluate_ingress_contracts(
+        action="PROVIDER_EXPOSURE",
+        ontology_hash=contract.get("ontology_hash"),
+        transition_hash=contract.get("transition_hash"),
+        source_state="HANDOFF_PENDING",
+        target_state="DISPATCHING",
+    )
+    signature_valid = isinstance(principal, Principal) and bool(principal.principal_id.strip())
     human = req.human.model_dump() if req.human else None
-    decision, reason = omega_gate(hdb=evaluate_hdb(human), action="PROVIDER_EXPOSURE",
-                                 ontology_ok=True,signature_valid=True,transition_valid=True)
+    decision, reason = omega_gate(
+        hdb=evaluate_hdb(human),
+        action="PROVIDER_EXPOSURE",
+        ontology_ok=contract_validation.ontology_ok,
+        signature_valid=signature_valid,
+        transition_valid=contract_validation.transition_valid,
+    )
     if decision is not Decision.PASS:
-        return {"decision":decision.value,"reason":reason,"executed":False}
+        return {
+            "decision": decision.value,
+            "reason": reason,
+            "executed": False,
+            "contract_validation": contract_validation.as_dict(),
+        }
     try:
         validate_payload(handoff["payload"])
         settings = AgentSettings.from_env(agent_id)

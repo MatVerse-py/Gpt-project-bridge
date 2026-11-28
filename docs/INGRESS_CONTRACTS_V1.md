@@ -14,7 +14,7 @@ Ontology artifact (kind=ontology):
 {
   "ontology_id": "matverse.bridge.ingress",
   "version": "1",
-  "allowed_actions": ["READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH"]
+  "allowed_actions": ["READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH", "PROVIDER_EXPOSURE"]
 }
 ```
 
@@ -46,4 +46,4 @@ The source and target states in this ingress envelope are declarations supplied 
 
 The new request fields are optional at schema level to permit a controlled migration, but omission results in HOLD. Existing clients must register ontology and transition artifacts, then send their hashes and declared state edge. The response retains its existing fields and adds contract_validation. executed remains false for ingress.
 
-This change is scoped to /bridge/ingress. Model-session creation and model-handoff gate call sites are separate follow-up work and must not be represented as fixed by this change.
+This change is scoped to /bridge/ingress. The Capability Bridge now independently validates the same registered ontology/transition artifacts for session creation, handoff creation and agent dispatch; see AGENT_BRIDGE_V1.md. The declared-edge check remains distinct from current-state proof and external execution.

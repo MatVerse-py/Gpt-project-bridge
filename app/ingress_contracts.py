@@ -8,7 +8,7 @@ from .core import stable_hash
 from .storage import get_contract_artifact
 
 HASH_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
-ALLOWED_ACTIONS = frozenset({"READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH"})
+ALLOWED_ACTIONS = frozenset({"READ", "COMMIT", "EXECUTE", "EXPORT", "PUBLISH", "PROVIDER_EXPOSURE"})
 
 
 @dataclass(frozen=True)

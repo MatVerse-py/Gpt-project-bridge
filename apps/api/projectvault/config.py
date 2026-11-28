@@ -11,6 +11,19 @@ def _csv(name: str, default: str = "") -> tuple[str, ...]:
     return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
+def _is_secure_https_url(value: str | None) -> bool:
+    if not value:
+        return False
+    parsed = urlparse(value)
+    return (
+        parsed.scheme == "https"
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.fragment
+    )
+
+
 def _positive_int(name: str, default: int, *, maximum: int) -> int:
     raw = os.getenv(name, str(default))
     try:
@@ -127,8 +140,13 @@ class Settings:
             ]
             if missing:
                 raise ValueError(f"Missing OIDC settings: {', '.join(missing)}")
-            if urlparse(self.public_base_url).scheme != "https":
+            if not _is_secure_https_url(self.public_base_url):
                 raise ValueError("OIDC mode requires an HTTPS PROJECTVAULT_PUBLIC_BASE_URL")
+            if not _is_secure_https_url(self.oidc_issuer) or not _is_secure_https_url(self.oidc_jwks_url):
+                raise ValueError(
+                    "PROJECTVAULT_OIDC_ISSUER and PROJECTVAULT_OIDC_JWKS_URL must be HTTPS URLs "
+                    "without embedded credentials or fragments"
+                )
         if self.max_archive_member_bytes > self.max_archive_expanded_bytes:
             raise ValueError("PROJECTVAULT_MAX_ARCHIVE_MEMBER_BYTES cannot exceed PROJECTVAULT_MAX_ARCHIVE_EXPANDED_BYTES")
         if self.max_indexable_file_bytes > self.max_archive_member_bytes:
