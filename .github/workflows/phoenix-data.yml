@@ -1,0 +1,82 @@
+name: PHOENIX - OIDC read-only smoke
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  oidc-smoke:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: phoenix-oidc-smoke
+    permissions:
+      id-token: write
+    steps:
+      - name: Exchange OIDC token and check bucket metadata
+        shell: bash
+        env:
+          PHOENIX_OIDC_ENABLED: ${{ vars.PHOENIX_OIDC_ENABLED }}
+          HF_BUCKET_ID: ${{ secrets.HF_BUCKET_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = build_opener(NoRedirect())
+
+          def read_json(request):
+              with opener.open(request, timeout=30) as response:
+                  if response.status != 200:
+                      raise ValueError('unexpected status')
+                  body = response.read(65537)
+                  if len(body) > 65536:
+                      raise ValueError('oversized response')
+                  return json.loads(body)
+
+          phase = 'configuration'
+          try:
+              if os.environ.get('PHOENIX_OIDC_ENABLED') != 'true':
+                  raise ValueError('explicit enable required')
+              bucket = os.environ.get('HF_BUCKET_ID', '')
+              if not re.fullmatch(r'[A-Za-z0-9._-]+/[A-Za-z0-9._-]+', bucket):
+                  raise ValueError('invalid bucket identifier')
+              if any(part in ('.', '..') for part in bucket.split('/')):
+                  raise ValueError('invalid bucket identifier')
+              phase = 'GitHub OIDC'
+              issuer = urlsplit(os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'])
+              if issuer.scheme != 'https' or not (issuer.hostname or '').endswith('.actions.githubusercontent.com') or issuer.username or issuer.password:
+                  raise ValueError('unexpected token endpoint')
+              query = [(k, v) for k, v in parse_qsl(issuer.query) if k != 'audience']
+              query.append(('audience', 'https://huggingface.co'))
+              url = urlunsplit(issuer._replace(query=urlencode(query), fragment=''))
+              identity = read_json(Request(url, headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}))['value']
+              phase = 'Hugging Face exchange'
+              exchange = read_json(Request('https://huggingface.co/oauth/token', data=json.dumps({
+                  'grant_type': 'urn:ietf:params:oauth:grant-type:token-exchange',
+                  'subject_token_type': 'urn:ietf:params:oauth:token-type:id_token',
+                  'subject_token': identity,
+                  'resource': 'buckets/' + bucket,
+              }).encode(), headers={'Content-Type': 'application/json'}, method='POST'))
+              token = exchange['access_token']
+              if not isinstance(token, str) or not token or exchange.get('token_type', '').lower() != 'bearer':
+                  raise ValueError('invalid exchange response')
+              phase = 'bucket metadata'
+              with opener.open(Request('https://huggingface.co/api/buckets/' + bucket, headers={'Authorization': 'Bearer ' + token}), timeout=30) as response:
+                  if response.status != 200:
+                      raise ValueError('unexpected status')
+              print('PASS: OIDC exchange and bucket metadata access')
+          except Exception:
+              print('FAIL: ' + phase, file=sys.stderr)
+              sys.exit(1)
+          PY
