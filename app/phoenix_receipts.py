@@ -102,6 +102,8 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
         raise ValueError("PHOENIX journal exceeds the verification size limit")
     if not raw:
         return []
+    if not raw.endswith(b"\n"):
+        raise ValueError("PHOENIX journal has an incomplete final line")
     entries: list[dict[str, Any]] = []
     for line_number, line in enumerate(raw.splitlines(), start=1):
         if not line:
@@ -113,7 +115,28 @@ def _read_entries(path: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def _verify_entries(entries: list[dict[str, Any]]) -> dict[str, Any]:
+def _verify_content_object(entry: dict[str, Any], store: Path) -> None:
+    if entry.get("object_ref") is None:
+        return
+    observation = entry.get("observation")
+    response = observation.get("response") if isinstance(observation, dict) else None
+    body_hash = response.get("body_sha256") if isinstance(response, dict) else None
+    if not isinstance(body_hash, str) or len(body_hash) != 64 or any(c not in "0123456789abcdef" for c in body_hash):
+        raise ValueError("invalid captured body digest")
+    objects = store / "objects"
+    if objects.is_symlink() or not objects.is_dir():
+        raise ValueError("PHOENIX objects directory missing or invalid")
+    target = objects / f"{body_hash}.bin"
+    if target.is_symlink():
+        raise ValueError("PHOENIX content object cannot be a symbolic link")
+    fd = _open_nofollow(target, os.O_RDONLY)
+    with os.fdopen(fd, "rb") as stream:
+        raw = stream.read(MAX_LEDGER_BYTES + 1)
+    if len(raw) > MAX_LEDGER_BYTES or sha256_bytes(raw) != body_hash:
+        raise ValueError("captured body failed integrity check")
+
+
+def _verify_entries(entries: list[dict[str, Any]], store: Path | None = None) -> dict[str, Any]:
     previous = GENESIS
     for index, entry in enumerate(entries, start=1):
         supplied = entry.get("entry_sha256")
@@ -126,20 +149,26 @@ def _verify_entries(entries: list[dict[str, Any]]) -> dict[str, Any]:
         expected = sha256_bytes(canonical_bytes(base))
         if supplied != expected:
             return {"valid": False, "entries": index - 1, "head": previous, "error": f"entry hash mismatch at {index}"}
+        if store is not None:
+            try:
+                _verify_content_object(entry, store)
+            except (OSError, ValueError) as exc:
+                return {"valid": False, "entries": index - 1, "head": previous, "error": f"content object failure at {index}: {exc}"}
         previous = supplied
     return {"valid": True, "entries": len(entries), "head": previous, "error": None}
 
 
 def verify_receipts() -> dict[str, Any]:
     """Verify sequence, previous-hash links and each entry digest."""
-    path = _journal_path()
+    path = None
     try:
+        path = _journal_path()
         with _exclusive_lock(path):
             entries = _read_entries(path)
-        result = _verify_entries(entries)
+            result = _verify_entries(entries, path.parent)
         return {**result, "journal": str(path)}
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return {"valid": False, "entries": 0, "head": GENESIS, "error": str(exc), "journal": str(path)}
+        return {"valid": False, "entries": 0, "head": GENESIS, "error": str(exc), "journal": str(path) if path else None}
 
 
 def _write_content_object(body: bytes, body_hash: str) -> str:
@@ -155,7 +184,11 @@ def _write_content_object(body: bytes, body_hash: str) -> str:
     except FileExistsError:
         if target.is_symlink():
             raise ValueError("content-addressed PHOENIX object cannot be a symbolic link")
-        existing = target.read_bytes()
+        fd = _open_nofollow(target, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            existing = stream.read(MAX_LEDGER_BYTES + 1)
+        if len(existing) > MAX_LEDGER_BYTES:
+            raise ValueError("content-addressed PHOENIX object exceeds size limit")
         if sha256_bytes(existing) != body_hash:
             raise ValueError("content-addressed PHOENIX object failed integrity check")
         return str(target)
@@ -173,17 +206,17 @@ def append_receipt(observation: dict[str, Any], *, raw_body: bytes | None = None
     path = _journal_path()
     body_hash = observation.get("response", {}).get("body_sha256") if isinstance(observation.get("response"), dict) else None
     object_ref = None
-    if raw_body is not None and os.environ.get("MATVERSE_PHOENIX_CAPTURE_BODY", "0") == "1":
-        actual = sha256_bytes(raw_body)
-        if body_hash != actual:
-            raise ValueError("captured body does not match the observation hash")
-        object_ref = _write_content_object(raw_body, actual)
+    capture = raw_body is not None and os.environ.get("MATVERSE_PHOENIX_CAPTURE_BODY", "0") == "1"
+    if capture and (len(raw_body) > MAX_LEDGER_BYTES or body_hash != sha256_bytes(raw_body)):
+        raise ValueError("captured body exceeds limit or does not match the observation hash")
 
     with _exclusive_lock(path):
         entries = _read_entries(path)
-        checked = _verify_entries(entries)
+        checked = _verify_entries(entries, path.parent)
         if not checked["valid"]:
             raise ValueError("PHOENIX receipt journal is corrupt; refusing append: " + str(checked["error"]))
+        if capture:
+            object_ref = _write_content_object(raw_body, body_hash)
         previous = entries[-1]["entry_sha256"] if entries else GENESIS
         entry: dict[str, Any] = {
             "schema": SCHEMA,
@@ -200,6 +233,8 @@ def append_receipt(observation: dict[str, Any], *, raw_body: bytes | None = None
         line = canonical_bytes(entry) + b"\n"
         fd = _open_nofollow(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY)
         with os.fdopen(fd, "ab") as stream:
+            if os.fstat(stream.fileno()).st_size + len(line) > MAX_LEDGER_BYTES:
+                raise ValueError("PHOENIX journal capacity exceeded; archive before appending")
             stream.write(line)
             stream.flush()
             os.fsync(stream.fileno())
