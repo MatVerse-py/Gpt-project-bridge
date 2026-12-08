@@ -17,10 +17,11 @@ from typing import Any
 from .local_web_mcp import configured_origins, origin, public_url
 from .phoenix_receipts import append_receipt
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 _SESSION_RE = re.compile(r"^[0-9a-f]{32}$")
 MAX_TEXT = 24_000
 MAX_LINKS = 100
+MAX_SESSIONS = 8
 _NAV_TIMEOUT_MS = 15_000
 
 _OPEN = "matverse_browser_open"
@@ -126,8 +127,9 @@ class BrowserSessions:
             else:
                 route.abort()
         context.route("**/*", guard)
-        if hasattr(context, "route_web_socket"):
-            context.route_web_socket("**/*", lambda websocket: websocket.close())
+        if not hasattr(context, "route_web_socket"):
+            raise ValueError("Playwright with WebSocket routing is required")
+        context.route_web_socket("**/*", lambda websocket: websocket.close())
 
     def _new_context(self):
         playwright = self._start_playwright()
@@ -145,7 +147,14 @@ class BrowserSessions:
                     service_workers="block",
                     chromium_sandbox=True,
                 )
-                self._install_policy(self._persistent_context)
+                try:
+                    self._install_policy(self._persistent_context)
+                except Exception:
+                    try:
+                        self._persistent_context.close()
+                    finally:
+                        self._persistent_context = None
+                    raise
             return self._persistent_context, True
 
         if self._browser is None:
@@ -158,20 +167,30 @@ class BrowserSessions:
             service_workers="block",
             permissions=[],
         )
-        self._install_policy(context)
+        try:
+            self._install_policy(context)
+        except Exception:
+            context.close()
+            raise
         return context, False
 
     def _receipt(self, session_id: str, page, action: str, status: int | None) -> dict:
         current_url = page.url
+        _check_url(current_url)
+        session = self._sessions[session_id]
+        session.pop("link_targets", None)
+        session.pop("snapshot_url", None)
         title = page.title()[:500]
         body = page.locator("body").inner_text(timeout=5000)
         links = page.locator("a[href]").evaluate_all(
             "els => els.slice(0, 100).map((e, i) => ({index:i, text:(e.innerText || e.getAttribute('aria-label') || '').trim().slice(0,200), href:e.href}))"
         )
         safe_links = []
+        link_targets = {}
         for item in links:
             try:
                 if origin(item.get("href", "")) in configured_origins():
+                    link_targets[item["index"]] = item["href"]
                     safe_links.append({
                         "index": item["index"],
                         "text": item["text"],
@@ -180,6 +199,9 @@ class BrowserSessions:
             except (ValueError, TypeError):
                 continue
 
+        if page.url != current_url:
+            raise ValueError("page changed during snapshot; retry explicitly")
+        _check_url(current_url)
         observed_at = datetime.now(timezone.utc).isoformat()
         observation = {
             "source": "MATVERSE_LOCAL_BROWSER",
@@ -203,6 +225,8 @@ class BrowserSessions:
             "trust": "UNTRUSTED_PAGE_CONTENT",
         }
         receipt = append_receipt(observation)
+        session["snapshot_url"] = current_url
+        session["link_targets"] = link_targets
         return {
             "session_id": session_id,
             "url": public_url(current_url),
@@ -222,17 +246,27 @@ class BrowserSessions:
             raise ValueError("expected exactly one URL")
         _check_url(args["url"])
         with self._lock:
+            if len(self._sessions) >= MAX_SESSIONS:
+                raise ValueError("browser session limit reached; close a session first")
             context, persistent = self._new_context()
-            page = context.new_page()
+            try:
+                page = context.new_page()
+            except Exception:
+                if not persistent:
+                    context.close()
+                raise
             session_id = uuid.uuid4().hex
             self._sessions[session_id] = {"context": context, "page": page, "persistent": persistent}
             try:
                 response = page.goto(args["url"], wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
-                if response is None or response.status >= 400 or origin(page.url) not in configured_origins():
+                if response is None or not 200 <= response.status < 300 or origin(page.url) not in configured_origins():
                     raise ValueError("navigation failed or left the allowlisted origin set")
                 return self._receipt(session_id, page, "open", response.status)
             except Exception:
-                self.close({"session_id": session_id})
+                try:
+                    self.close({"session_id": session_id})
+                except Exception:
+                    pass
                 raise
 
     def snapshot(self, args: dict) -> dict:
@@ -257,8 +291,10 @@ class BrowserSessions:
             session = self._sessions.get(session_id)
             if not session:
                 raise ValueError("browser session not found")
+            session.pop("link_targets", None)
+            session.pop("snapshot_url", None)
             response = session["page"].goto(args["url"], wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
-            if response is None or response.status >= 400 or origin(session["page"].url) not in configured_origins():
+            if response is None or not 200 <= response.status < 300 or origin(session["page"].url) not in configured_origins():
                 raise ValueError("navigation failed or left the allowlisted origin set")
             return self._receipt(session_id, session["page"], "navigate", response.status)
 
@@ -274,15 +310,17 @@ class BrowserSessions:
             if not session:
                 raise ValueError("browser session not found")
             page = session["page"]
-            links = page.locator("a[href]").evaluate_all(
-                "els => els.slice(0, 100).map(e => e.href)"
-            )
-            if index >= len(links):
-                raise ValueError("link index not present on current page")
-            target = links[index]
+            _check_url(page.url)
+            if page.is_closed() or session.get("snapshot_url") != page.url:
+                raise ValueError("snapshot expired; obtain a new snapshot")
+            target = session.get("link_targets", {}).get(index)
+            if target is None:
+                raise ValueError("link index was not present in the authorized snapshot")
             _check_url(target)
+            session.pop("link_targets", None)
+            session.pop("snapshot_url", None)
             response = page.goto(target, wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
-            if response is None or response.status >= 400 or origin(page.url) not in configured_origins():
+            if response is None or not 200 <= response.status < 300 or origin(page.url) not in configured_origins():
                 raise ValueError("link navigation failed or left the allowlisted origin set")
             return self._receipt(session_id, page, "follow_link", response.status)
 
