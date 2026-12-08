@@ -17,7 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .phoenix_receipts import append_receipt, verify_receipts
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MAX_URL = 2048
 MAX_BODY = 512 * 1024
 MAX_TEXT = 24_000
@@ -57,6 +57,8 @@ def origin(url: str) -> str:
         if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname.lower() in {"localhost", "127.0.0.1", "::1"}):
             raise ValueError("HTTPS or explicit loopback HTTP required")
         port = parsed.port
+        if port == 0:
+            raise ValueError("invalid port")
     except ValueError as exc:
         raise ValueError("invalid URL authority") from exc
     host = parsed.hostname.lower()
@@ -115,7 +117,7 @@ def _resolve_pinned(host: str, port: int) -> str:
     if is_explicit_loopback:
         if not all(item.is_loopback for item in parsed_addresses):
             raise ValueError("loopback hostname resolved outside loopback")
-    elif not all(item.is_global for item in parsed_addresses):
+    elif not all(item.is_global and not item.is_multicast and not item.is_reserved and not item.is_unspecified for item in parsed_addresses):
         raise ValueError("origin resolved to a non-public, reserved or private address")
     return str(parsed_addresses[0])
 
@@ -220,8 +222,16 @@ def http_read(args: dict) -> dict:
         content_type = response.headers.get_content_type()
         if content_type not in {"text/html", "text/plain", "application/json"}:
             raise ValueError("unsupported content type")
-        length = response.headers.get("Content-Length")
-        if length and length.isdigit() and int(length) > MAX_BODY:
+        encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+        if encoding not in {"", "identity"}:
+            raise ValueError("unsupported content encoding")
+        lengths = response.headers.get_all("Content-Length") or []
+        if len(lengths) > 1 or (lengths and not lengths[0].strip().isdigit()):
+            raise ValueError("invalid or ambiguous Content-Length")
+        length = int(lengths[0]) if lengths else None
+        if response.chunked and length is not None:
+            raise ValueError("ambiguous HTTP response framing")
+        if length is not None and length > MAX_BODY:
             raise ValueError("response too large")
         deadline = time.monotonic() + HTTP_TIMEOUT
         chunks = []
@@ -240,7 +250,12 @@ def http_read(args: dict) -> dict:
             if total > MAX_BODY:
                 raise ValueError("response too large")
         raw = b"".join(chunks)
-        text = raw.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        if length is not None and len(raw) != length:
+            raise ValueError("incomplete HTTP response body")
+        try:
+            text = raw.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        except LookupError as exc:
+            raise ValueError("unsupported response charset") from exc
         if content_type == "text/html":
             parser = TextParser()
             parser.feed(text)
@@ -250,6 +265,7 @@ def http_read(args: dict) -> dict:
         return {
             "url": public_url(url),
             "status": response.status,
+            "http_ok": 200 <= response.status < 300,
             "content_type": content_type,
             "text": text[:MAX_TEXT],
             "truncated": len(text) > MAX_TEXT,
@@ -291,12 +307,16 @@ def read_page(args: dict) -> dict:
             page.set_default_navigation_timeout(15000)
             page.set_default_timeout(5000)
             response = page.goto(url, wait_until="domcontentloaded")
-            if response is None or 300 <= response.status < 400 or origin(page.url) not in allowed:
+            if response is None or not 200 <= response.status < 300 or origin(page.url) not in allowed:
                 raise ValueError("navigation failed or escaped the configured origin scope")
+            final_url = page.url
             text = page.locator("body").inner_text()
             title = page.title()[:500]
+            if page.url != final_url or origin(final_url) not in configured_origins():
+                raise ValueError("page changed during snapshot or authorization was revoked")
             body = text.encode("utf-8")
-            observation = _receipt_observation(url, response.status, "text/html-rendered", body, text, None, NAME)
+            observation = _receipt_observation(final_url, response.status, "text/html-rendered", body, text, None, NAME)
+            observation["request"]["initial_url_sha256"] = hashlib.sha256(url.encode("utf-8")).hexdigest()
             observation["response"]["title_sha256"] = hashlib.sha256(title.encode("utf-8")).hexdigest()
             receipt = append_receipt(observation)
             return {
