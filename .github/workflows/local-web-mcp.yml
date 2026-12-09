@@ -59,7 +59,7 @@ jobs:
           for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
             if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
           done
-          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' "/proc/$/status" || true
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
           if unshare --user -- true; then
             echo 'Unprivileged user namespace probe: PASS'
           else
@@ -99,7 +99,7 @@ jobs:
           for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
             if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
           done
-          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' "/proc/$$/status" || true
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
           if unshare --user -- true; then
             echo 'Unprivileged user namespace probe: PASS'
           else
