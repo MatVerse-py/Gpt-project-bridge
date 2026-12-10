@@ -1,0 +1,68 @@
+name: Sovereign Web - paired integration preflight
+on:
+  push:
+    branches: [experiment/sovereign-web-integration-preflight]
+    paths: ['.github/workflows/sovereign-web-integration-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: archive-base
+            ref: 929e3e309fe3e5a0dec926b4993442b4a565aa12
+          - label: browser-candidate
+            ref: 7659b019bc31abdd53628b03257a02af912a5650
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Record compared revision
+        run: git rev-parse HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e 'apps/api[test]'
+      - name: Core regressions including local MCP and Chat Archive
+        run: |
+          python -m compileall -q app tests
+          python -m pytest tests -q -rs --ignore=tests/test_browser_release_gate.py --junitxml="$RUNNER_TEMP/core.xml"
+      - name: ProjectVault regressions
+        if: ${{ !cancelled() }}
+        working-directory: apps/api
+        run: python -m pytest -q -rs --junitxml="$RUNNER_TEMP/projectvault.xml"
+      - name: Frontend syntax
+        if: ${{ !cancelled() }}
+        run: |
+          node --check apps/web/app.js
+          node --check apps/web/core.js
+      - name: Verify regression counts with no skips
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          failed = False
+          for name in ("core", "projectvault"):
+              path = Path(os.environ["RUNNER_TEMP"]) / (name + ".xml")
+              if not path.is_file():
+                  print(f"PREFLIGHT {name} report_missing")
+                  failed = True
+                  continue
+              cases = list(ET.parse(path).iter("testcase"))
+              counts = {tag: sum(c.find(tag) is not None for c in cases)
+                        for tag in ("failure", "error", "skipped")}
+              print(f"PREFLIGHT {name} cases={len(cases)} {counts}")
+              failed |= not cases or any(counts.values())
+          raise SystemExit(1 if failed else 0)
+          PY
