@@ -1,0 +1,476 @@
+name: ADAPA EXP 001 B - Controlled CI gate isolation
+
+on:
+  push:
+    branches:
+      - experiment/adapa-exp-001-b
+    paths:
+      - '.github/workflows/adapa-exp-001-b.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  b0-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate A failure
+        if: ${{ false }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B0 gate=A'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile local operator and PHOENIX journal
+        run: python -m compileall -q app/local_web_mcp.py app/local_browser_sessions.py app/matverse_mcp.py app/phoenix_receipts.py tests/test_local_web_mcp.py tests/test_local_browser_sessions.py
+      - name: Run local web MCP, browser session and PHOENIX tests
+        run: |
+          python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_local_*.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=21 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 21 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Install pinned Playwright and real Chromium
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Run real Chromium release gate (no mock, no skip)
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_browser_release_gate.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=4 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 4 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b0-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate B failure
+        if: ${{ false }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B0 gate=B'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Run Chat Archive regression suite
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_chat_archive_mcp.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=7 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 7 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b0-approval:
+    needs: [b0-browser, b0-archive]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GATE_A: ${{ needs.b0-browser.result }}
+      GATE_B: ${{ needs.b0-archive.result }}
+    steps:
+      - name: Require both gates to pass
+        run: |
+          printf 'ADAPA_APPROVAL scenario=B0 gate_a=%s gate_b=%s\n' "$GATE_A" "$GATE_B"
+          [[ "$GATE_A" == success && "$GATE_B" == success ]]
+
+  b1-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate A failure
+        if: ${{ true }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B1 gate=A'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile local operator and PHOENIX journal
+        run: python -m compileall -q app/local_web_mcp.py app/local_browser_sessions.py app/matverse_mcp.py app/phoenix_receipts.py tests/test_local_web_mcp.py tests/test_local_browser_sessions.py
+      - name: Run local web MCP, browser session and PHOENIX tests
+        run: |
+          python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_local_*.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=21 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 21 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Install pinned Playwright and real Chromium
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Run real Chromium release gate (no mock, no skip)
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_browser_release_gate.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=4 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 4 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b1-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate B failure
+        if: ${{ false }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B1 gate=B'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Run Chat Archive regression suite
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_chat_archive_mcp.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=7 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 7 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b1-approval:
+    needs: [b1-browser, b1-archive]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GATE_A: ${{ needs.b1-browser.result }}
+      GATE_B: ${{ needs.b1-archive.result }}
+    steps:
+      - name: Require both gates to pass
+        run: |
+          printf 'ADAPA_APPROVAL scenario=B1 gate_a=%s gate_b=%s\n' "$GATE_A" "$GATE_B"
+          [[ "$GATE_A" == success && "$GATE_B" == success ]]
+
+  b2-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate A failure
+        if: ${{ false }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B2 gate=A'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile local operator and PHOENIX journal
+        run: python -m compileall -q app/local_web_mcp.py app/local_browser_sessions.py app/matverse_mcp.py app/phoenix_receipts.py tests/test_local_web_mcp.py tests/test_local_browser_sessions.py
+      - name: Run local web MCP, browser session and PHOENIX tests
+        run: |
+          python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_local_*.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=21 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 21 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Install pinned Playwright and real Chromium
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Run real Chromium release gate (no mock, no skip)
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_browser_release_gate.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=4 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 4 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b2-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate B failure
+        if: ${{ true }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B2 gate=B'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Run Chat Archive regression suite
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_chat_archive_mcp.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=7 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 7 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b2-approval:
+    needs: [b2-browser, b2-archive]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GATE_A: ${{ needs.b2-browser.result }}
+      GATE_B: ${{ needs.b2-archive.result }}
+    steps:
+      - name: Require both gates to pass
+        run: |
+          printf 'ADAPA_APPROVAL scenario=B2 gate_a=%s gate_b=%s\n' "$GATE_A" "$GATE_B"
+          [[ "$GATE_A" == success && "$GATE_B" == success ]]
+
+  b3-browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate A failure
+        if: ${{ true }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B3 gate=A'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile local operator and PHOENIX journal
+        run: python -m compileall -q app/local_web_mcp.py app/local_browser_sessions.py app/matverse_mcp.py app/phoenix_receipts.py tests/test_local_web_mcp.py tests/test_local_browser_sessions.py
+      - name: Run local web MCP, browser session and PHOENIX tests
+        run: |
+          python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_local_*.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=21 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 21 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Install pinned Playwright and real Chromium
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Run real Chromium release gate (no mock, no skip)
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_browser_release_gate.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=4 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 4 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b3-archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inject controlled gate B failure
+        if: ${{ true }}
+        run: |
+          echo 'ADAPA-EXP-001-B EXPECTED_INJECTION scenario=B3 gate=B'
+          exit 73
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Record Linux sandbox diagnostics
+        shell: bash
+        run: |
+          id
+          uname -sr
+          grep '^PRETTY_NAME=' /etc/os-release
+          for entry in /sys/module/apparmor/parameters/enabled /proc/self/attr/current /proc/sys/kernel/apparmor_restrict_unprivileged_userns /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; do
+            if [ -r "$entry" ]; then printf '%s: ' "$entry"; cat "$entry" || true; fi
+          done
+          grep -E '^(NoNewPrivs|Seccomp|Seccomp_filters):' /proc/self/status || true
+          if unshare --user -- true; then
+            echo 'Unprivileged user namespace probe: PASS'
+          else
+            echo 'Unprivileged user namespace probe: DENIED or unavailable'
+          fi
+      - name: Run Chat Archive regression suite
+        run: |
+          python - <<'PY'
+          import unittest
+
+          suite = unittest.defaultTestLoader.discover("tests", pattern="test_chat_archive_mcp.py")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          print(f"ADAPA_SUITE expected=7 executed={result.testsRun} skipped={len(result.skipped)}")
+          if result.testsRun != 7 or result.skipped or result.expectedFailures or not result.wasSuccessful():
+              raise SystemExit(1)
+          PY
+  b3-approval:
+    needs: [b3-browser, b3-archive]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GATE_A: ${{ needs.b3-browser.result }}
+      GATE_B: ${{ needs.b3-archive.result }}
+    steps:
+      - name: Require both gates to pass
+        run: |
+          printf 'ADAPA_APPROVAL scenario=B3 gate_a=%s gate_b=%s\n' "$GATE_A" "$GATE_B"
+          [[ "$GATE_A" == success && "$GATE_B" == success ]]
