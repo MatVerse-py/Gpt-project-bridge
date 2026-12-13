@@ -136,8 +136,13 @@ class RecoveryIntegrationTests(unittest.TestCase):
         self.assertEqual(before, self.db.read_bytes())
 
     def test_recovery_mention_not_identity(self):
+        other = self.share[:-1] + "2"
+        self.export[0]["id"] = "mention-only"
+        del self.export[0]["share_url"]
+        self.export[0]["mapping"]["a"]["message"]["content"]["parts"] = [other]
+        self.ingest(self.export, "mention.json")
         with self.assertRaisesRegex(recovery.Hold, "SHARE_BINDING_NOT_FOUND"):
-            self.recover(share=self.share[:-1] + "2")
+            self.recover(share=other)
 
     def test_recovery_ambiguous_source(self):
         self.export[0]["title"] = "Second version"
