@@ -51,6 +51,14 @@ TOOLS = [
      "inputSchema":_schema({"agent_id":S,"job_id":S,"to_agent":S,"reason":S,"accept_uncertain":{"type":"boolean"}},
                            ["agent_id","job_id","to_agent","reason"]),
      "annotations":{"readOnlyHint":False,"idempotentHint":True}},
+    {"name":"bridge_council_read","description":"Read the council's constitution, members, speeches and proposals.",
+     "inputSchema":_schema({"council_id":S},["council_id"]),"annotations":{"readOnlyHint":True}},
+    {"name":"bridge_council_speak","description":"Speak in the council as the configured principal.",
+     "inputSchema":_schema({"council_id":S,"text":S},["council_id","text"]),"annotations":{"readOnlyHint":False}},
+    {"name":"bridge_council_vote","description":"Vote once on an open proposal as the configured principal.",
+     "inputSchema":_schema({"council_id":S,"proposal_id":S,"choice":{"type":"string","enum":["FOR","AGAINST","ABSTAIN"]}},
+                           ["council_id","proposal_id","choice"]),
+     "annotations":{"readOnlyHint":False,"idempotentHint":True}},
 ]
 
 
@@ -91,13 +99,14 @@ class BridgeMCP:
         if set(args)-set(schema["properties"]) or set(schema["required"])-set(args):
             raise ValueError("undeclared or missing tool argument")
         # Identifiers never become path segments with embedded traversal, URLs or query strings.
-        for key in ("session_id","handoff_id","agent_id","job_id"):
+        for key in ("session_id","handoff_id","agent_id","job_id","council_id","proposal_id"):
             if key in args:
                 value=args[key]
                 if not isinstance(value,str) or not value or len(value)>128 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-" for c in value):
                     raise ValueError("invalid identifier")
                 patterns = {"session_id":r"mbs_[a-f0-9]{32}", "handoff_id":r"mh_[a-f0-9]{32}",
-                            "job_id":r"aj_[a-f0-9]{32}", "agent_id":r"[a-z][a-z0-9-]{0,63}"}
+                            "job_id":r"aj_[a-f0-9]{32}", "agent_id":r"[a-z][a-z0-9-]{0,63}",
+                            "council_id":r"cn_[a-f0-9]{32}", "proposal_id":r"pr_[a-f0-9]{32}"}
                 if not re.fullmatch(patterns[key],value):raise ValueError("invalid identifier")
         if name=="bridge_agents":return self._request("GET","/agents")
         if name=="bridge_memory_search":return self._request("POST","/memory/search",args)
@@ -117,6 +126,12 @@ class BridgeMCP:
         if name=="bridge_agent_migrate":
             return self._request("POST",f"/agents/{args['agent_id']}/jobs/{args['job_id']}/migrate",
                                  {k:v for k,v in args.items() if k not in {"agent_id","job_id"}})
+        if name.startswith("bridge_council_"):
+            path,citizen=f"/councils/{args['council_id']}",os.environ.get("MATVERSE_AGENT_PRINCIPAL","")
+            if name=="bridge_council_read":return self._request("GET",path)
+            if name=="bridge_council_speak":
+                return self._request("POST",path+"/messages",{"citizen":citizen,"text":args["text"]})
+            return self._request("POST",f"{path}/proposals/{args['proposal_id']}/votes",{"citizen":citizen,"choice":args["choice"]})
         raise ValueError("unknown tool")
 
     def handle(self,request):
