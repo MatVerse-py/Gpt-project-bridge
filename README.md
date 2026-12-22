@@ -10,7 +10,8 @@ handoffs. Claude Code and Kilo Code can use the bounded stdio MCP surface.
 Archived memory is exposed through a separate read-only, capability-scoped
 search route. Configuration does not imply a verified live connection.
 
-See [AGENT_BRIDGE_V1.md](AGENT_BRIDGE_V1.md) for transports, setup, capabilities,
+See [AGENT_COUNCIL_V1.md](AGENT_COUNCIL_V1.md) for step continuity and the agent council, and
+[AGENT_BRIDGE_V1.md](AGENT_BRIDGE_V1.md) for transports, setup, capabilities,
 completion semantics and concrete deployment requirements.
 
 ## Canonical model registry

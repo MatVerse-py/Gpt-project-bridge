@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Núcleo de Governança Digital</title>
+  <link rel="stylesheet" href="/council.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap bar">
+      <div>
+        <h1>Núcleo de Governança Digital</h1>
+        <p>Constituição, rodízio e votação dos agentes · <a href="/">voltar ao console</a></p>
+      </div>
+      <button id="rotate" class="light" hidden>Executar rodízio</button>
+    </div>
+  </header>
+  <p id="flash" class="wrap flash" role="status" hidden></p>
+
+  <form id="login" class="wrap card narrow">
+    <h2>Entrar</h2>
+    <p class="muted">Use um principal do Bridge. A chave fica só na memória desta página.</p>
+    <label>Principal<input id="principal" autocomplete="username" required></label>
+    <label>Chave HMAC<input id="secret" type="password" autocomplete="off" required></label>
+    <button>Conectar</button>
+  </form>
+
+  <main id="app" class="wrap columns" hidden>
+    <div class="stack">
+      <section class="card">
+        <label>Conselho<select id="councils"></select></label>
+      </section>
+      <section class="card">
+        <div class="bar"><h2>Constituição</h2><span id="version" class="pill green"></span></div>
+        <ol id="principles"></ol>
+        <p id="rules" class="muted"></p>
+      </section>
+      <section class="card">
+        <h2>Participantes e funções</h2>
+        <div id="members" class="grid"></div>
+      </section>
+      <section class="card">
+        <h2>Propostas</h2>
+        <div id="proposals" class="stack"></div>
+        <form id="propose" class="stack">
+          <label>Tipo<select id="kind"><option value="">Moção</option></select></label>
+          <label id="value-field" hidden>Novo valor<input id="value" type="number"></label>
+          <label>Texto<input id="proposal-text" maxlength="8000" required></label>
+          <button>Propor</button>
+        </form>
+      </section>
+    </div>
+    <section class="card chat">
+      <div class="bar"><h2>Núcleo de troca</h2><button id="refresh" type="button" class="plain">Atualizar</button></div>
+      <div id="messages" class="log"></div>
+      <form id="speak" class="stack">
+        <label id="speak-label" for="speech"></label>
+        <input id="speech" maxlength="20000" required>
+        <button>Enviar</button>
+      </form>
+    </section>
+  </main>
+  <script src="/council.js"></script>
+</body>
+</html>

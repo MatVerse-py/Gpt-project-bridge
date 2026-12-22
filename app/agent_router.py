@@ -8,8 +8,10 @@ from pydantic import BaseModel, Field, ConfigDict
 from .auth import Principal, require_capability
 from .core import Decision, evaluate_hdb, omega_gate, stable_hash
 from . import storage
+from .agent_continuity import (UNSUPPORTED_TRANSPORTS, checkpoint, final_payload, migrate, parse_plan,
+                               progress_for_handoff, step_payload, with_progress)
 from .agent_jobs import AgentConflict, claim_job, finish_job, get_job, update_job
-from .agent_runtime import AgentBroker, AgentConfigurationError, AgentProviderError, AgentSettings, agent_catalog, validate_payload
+from .agent_runtime import AgentBroker, AgentConfigurationError, AgentProviderError, AgentSettings, agent_catalog, get_spec, validate_payload
 from .secret_plane import SecretPlaneError
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -31,6 +33,20 @@ class AgentInvocation(BaseModel):
     handoff_id: str = Field(pattern=r"^mh_[a-f0-9]{32}$")
     expected_contract_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     human: HumanBoundary | None = None
+    max_steps: int | None = Field(default=None, ge=1, le=50)
+
+
+class CheckpointRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    step_id: str = Field(min_length=1, max_length=64)
+    output: str = Field(min_length=1)
+
+
+class MigrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to_agent: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    reason: str = Field(min_length=1, max_length=200)
+    accept_uncertain: bool = False
 
 
 class ExternalReply(BaseModel):
@@ -66,6 +82,36 @@ def _complete_provider_job(job_id: str, result: dict[str, Any]) -> dict[str, Any
     if "prompt" in result: job["dispatch_payload"] = result["prompt"]
     if "output_text" in result: job["partial_output"] = result["output_text"]
     return job
+
+
+def _settle(job_id: str, status: str, result: dict[str, Any]) -> None:
+    """Record a failure unless the job was already completed or migrated."""
+    try:
+        update_job(job_id, status, result)
+    except AgentConflict:
+        pass
+
+
+def _run_plan(job: dict[str, Any], broker: AgentBroker, human: dict[str, Any] | None,
+              max_steps: int | None) -> dict[str, Any]:
+    """One provider call per remaining step, checkpointed before the next call."""
+    executed = 0
+    while True:
+        progress = progress_for_handoff(job["handoff_id"])
+        if not progress["remaining"]:
+            payload = final_payload(progress)
+            validate_payload(payload)
+            return with_progress(finish_job(job["job_id"], payload, "provider_http"))
+        if max_steps is not None and executed >= max_steps:
+            return with_progress(update_job(job["job_id"], "PARTIAL", {"reason": "turn_limit"}))
+        step = progress["remaining"][0]
+        result = broker.invoke(step_payload(progress, step), human)
+        if result.get("status") != "COMPLETE":
+            stopped = _complete_provider_job(job["job_id"], {**result, "status": result.get("status", "FAILED"),
+                                                             "step_id": step["id"]})
+            return with_progress(stopped)
+        checkpoint(job["job_id"], step["id"], result["output_text"])
+        executed += 1
 
 
 @router.get("")
@@ -110,40 +156,79 @@ def invoke_agent(agent_id: str, req: AgentInvocation,
         return {"decision":decision.value,"reason":reason,"executed":False}
     try:
         validate_payload(handoff["payload"])
+        progress = progress_for_handoff(req.handoff_id)
+        if progress is None: parse_plan(handoff["payload"])  # Raises on a malformed plan.
         settings = AgentSettings.from_env(agent_id)
         enrollment = participants[agent_id]
         if enrollment["provider"] != settings.spec.provider or enrollment["model"] != settings.model:
             raise PermissionError("configured agent identity does not match the frozen session enrollment")
         if not settings.status()["configured"]:
             raise AgentConfigurationError("selected agent requires a configured credential")
+        if progress and settings.spec.transport in UNSUPPORTED_TRANSPORTS:
+            raise ValueError("this agent transport cannot run a step plan")
+        if req.max_steps is not None and (not progress or settings.spec.transport == "external_handoff"):
+            raise ValueError("max_steps requires a step plan on a provider transport")
         broker = AgentBroker(settings,actor=principal.principal_id)
         job, claimed = claim_job(agent_id=agent_id,session_id=req.session_id,handoff_id=req.handoff_id,
             contract_hash=req.expected_contract_hash,actor=principal.principal_id,
             transport=settings.spec.transport,model=settings.model)
         if not claimed: return job
+        if progress and settings.spec.transport != "external_handoff":
+            return _run_plan(job,broker,human,req.max_steps)
         result = broker.invoke(handoff["payload"],human,allow_base44_write=principal.allows("agent:base44:write"))
         return _complete_provider_job(job["job_id"],result)
     except (AgentConfigurationError,SecretPlaneError) as exc:
         if "job" in locals():
-            update_job(job["job_id"],"UNCERTAIN",{"error_type":type(exc).__name__})
+            _settle(job["job_id"],"UNCERTAIN",{"error_type":type(exc).__name__})
         raise HTTPException(503,detail="agent credential or configuration is unavailable") from None
     except AgentProviderError as exc:
         if "job" in locals():
-            update_job(job["job_id"],"UNCERTAIN",{"error_type":exc.code,"status_code":exc.status_code})
+            _settle(job["job_id"],"UNCERTAIN",{"error_type":exc.code,"status_code":exc.status_code})
         raise HTTPException(502,detail={"reason":exc.code,"status_code":exc.status_code,
                                       "retry":"reconcile the existing job before another external dispatch"}) from None
     except (PermissionError,ValueError,AgentConflict) as exc:
-        if "job" in locals(): update_job(job["job_id"],"FAILED",{"error_type":type(exc).__name__})
+        if "job" in locals(): _settle(job["job_id"],"FAILED",{"error_type":type(exc).__name__})
         raise HTTPException(403 if isinstance(exc,PermissionError) else 409 if isinstance(exc,AgentConflict) else 422,
                             detail=str(exc)) from None
     except Exception:
-        if "job" in locals(): update_job(job["job_id"],"UNCERTAIN",{"error_type":"unexpected_dispatch_failure"})
+        if "job" in locals(): _settle(job["job_id"],"UNCERTAIN",{"error_type":"unexpected_dispatch_failure"})
         raise
 
 
 @router.get("/{agent_id}/jobs/{job_id}")
 def read_agent_job(agent_id: str,job_id: str,principal: Principal = Depends(require_capability("agent:read"))):
-    return _job_for(principal,agent_id,job_id)
+    return with_progress(_job_for(principal,agent_id,job_id))
+
+
+@router.post("/{agent_id}/jobs/{job_id}/checkpoints")
+def checkpoint_external_step(agent_id: str,job_id: str,req: CheckpointRequest,
+                             principal: Principal = Depends(require_capability("agent:reply"))):
+    job = _job_for(principal,agent_id,job_id)
+    if job["transport"] != "external_handoff":
+        raise HTTPException(403,detail="provider steps are checkpointed by the Bridge itself")
+    if principal.principal_id != agent_id and not principal.allows("agent:reply:any"):
+        raise HTTPException(403,detail="principal does not match the enrolled responding agent")
+    try:
+        return checkpoint(job_id,req.step_id,req.output)
+    except (ValueError,AgentConflict) as exc:
+        raise HTTPException(409,detail=str(exc)) from None
+
+
+@router.post("/{agent_id}/jobs/{job_id}/migrate")
+def migrate_agent_job(agent_id: str,job_id: str,req: MigrationRequest,
+                      principal: Principal = Depends(require_capability("agent:migrate"))):
+    job = _job_for(principal,agent_id,job_id)
+    if principal.principal_id not in {job["actor"],agent_id} and not principal.allows("agent:migrate:any"):
+        raise HTTPException(403,detail="principal is not an endpoint of this agent job")
+    try:
+        if get_spec(req.to_agent).transport in UNSUPPORTED_TRANSPORTS:
+            raise ValueError("target agent transport cannot run a step plan")
+        return migrate(job_id,to_agent=req.to_agent,actor=principal.principal_id,reason=req.reason,
+                       accept_uncertain=req.accept_uncertain)
+    except AgentConfigurationError as exc:
+        raise HTTPException(404,detail=str(exc)) from None
+    except (PermissionError,ValueError,AgentConflict) as exc:
+        raise HTTPException(403 if isinstance(exc,PermissionError) else 409,detail=str(exc)) from None
 
 
 @router.post("/{agent_id}/jobs/{job_id}/complete")

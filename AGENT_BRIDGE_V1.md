@@ -114,6 +114,7 @@ HMAC headers. Read a job with `GET /agents/<agent-id>/jobs/<job-id>`.
 | `UNKNOWN` / `UNCERTAIN` | Completion cannot be established; reconcile before a new dispatch |
 | `FAILED` | Known local rejection or provider task failure; input remains pending |
 | `COMPLETE` | Public reply, source ACK and completion record committed atomically |
+| `MIGRATED` | Remaining plan steps moved to a new handoff; this job can no longer write (see `AGENT_COUNCIL_V1.md`) |
 
 Repeating invocation resolves the same local job, even after its input ACK; it
 does not silently issue a second HTTP request. This is local claim idempotency,
