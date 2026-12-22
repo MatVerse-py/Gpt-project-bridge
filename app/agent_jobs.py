@@ -9,6 +9,9 @@ from .core import stable_hash
 from .model_bridge import assert_transferable_state, build_handoff_digest
 
 
+LEASE_SECONDS = 600
+
+
 class AgentConflict(RuntimeError):
     pass
 
@@ -30,6 +33,18 @@ def _schema(conn):
         transport TEXT NOT NULL, requested_model TEXT NOT NULL, status TEXT NOT NULL,
         deadline INTEGER NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL,
         FOREIGN KEY(handoff_id) REFERENCES model_handoffs(handoff_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS agent_checkpoints(
+        plan_id TEXT NOT NULL, step_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+        job_id TEXT NOT NULL, agent_id TEXT NOT NULL, output_text TEXT NOT NULL,
+        output_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(plan_id,step_id), UNIQUE(plan_id,step_index),
+        FOREIGN KEY(plan_id) REFERENCES model_handoffs(handoff_id),
+        FOREIGN KEY(job_id) REFERENCES agent_jobs(job_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS agent_migrations(
+        from_job_id TEXT PRIMARY KEY, to_handoff_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL,
+        to_agent TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL,
+        FOREIGN KEY(from_job_id) REFERENCES agent_jobs(job_id),
+        FOREIGN KEY(to_handoff_id) REFERENCES model_handoffs(handoff_id))""")
     conn.commit()
 
 
@@ -47,7 +62,7 @@ def get_job(job_id: str) -> dict[str, Any] | None:
 
 
 def claim_job(*, agent_id: str, session_id: str, handoff_id: str, contract_hash: str,
-              actor: str, transport: str, model: str, ttl_seconds: int = 600) -> tuple[dict[str, Any], bool]:
+              actor: str, transport: str, model: str, ttl_seconds: int = LEASE_SECONDS) -> tuple[dict[str, Any], bool]:
     conn = storage._connect()
     try:
         _schema(conn)
@@ -89,6 +104,7 @@ def update_job(job_id: str, status: str, result: dict[str, Any]) -> dict[str, An
         current = conn.execute("SELECT status FROM agent_jobs WHERE job_id=?", (job_id,)).fetchone()
         if current is None: raise LookupError("agent job not found")
         if current["status"] == "COMPLETE": raise AgentConflict("completed job is immutable")
+        if current["status"] == "MIGRATED": raise AgentConflict("job was migrated to another executor")
         conn.execute("UPDATE agent_jobs SET status=?,result_json=? WHERE job_id=?",
                      (status, storage._canonical_json(result), job_id))
         storage._append_ledger_tx(conn, {"event_type": "AGENT_DISPATCH_STATE", "job_id": job_id,
@@ -118,6 +134,10 @@ def finish_job(job_id: str, payload: dict[str, Any], provenance: str) -> dict[st
                 raise AgentConflict("completed reply cannot be replaced")
             conn.commit()
             return get_job(job_id)
+        if job["status"] == "MIGRATED": raise AgentConflict("job was migrated to another executor")
+        from .agent_continuity import load_progress
+        progress = load_progress(conn, job["handoff_id"])
+        if progress and progress["remaining"]: raise AgentConflict("declared steps are not all checkpointed")
         if int(time.time()) > job["deadline"]: raise AgentConflict("agent job deadline expired")
         source = conn.execute("SELECT * FROM model_handoffs WHERE handoff_id=?", (job["handoff_id"],)).fetchone()
         session = conn.execute("SELECT * FROM model_sessions WHERE session_id=?", (job["session_id"],)).fetchone()

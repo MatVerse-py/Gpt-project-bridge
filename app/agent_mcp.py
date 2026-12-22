@@ -44,6 +44,13 @@ TOOLS = [
      "annotations":{"readOnlyHint":False,"idempotentHint":True}},
     {"name":"bridge_agent_job","description":"Read a durable agent job, including partial and uncertain states.",
      "inputSchema":_schema({"agent_id":S,"job_id":S},["agent_id","job_id"]),"annotations":{"readOnlyHint":True}},
+    {"name":"bridge_agent_checkpoint","description":"Record one finished step of a declared plan before starting the next.",
+     "inputSchema":_schema({"agent_id":S,"job_id":S,"step_id":S,"output":S},["agent_id","job_id","step_id","output"]),
+     "annotations":{"readOnlyHint":False,"idempotentHint":True}},
+    {"name":"bridge_agent_migrate","description":"Hand the remaining steps of a stopped job to another enrolled agent.",
+     "inputSchema":_schema({"agent_id":S,"job_id":S,"to_agent":S,"reason":S,"accept_uncertain":{"type":"boolean"}},
+                           ["agent_id","job_id","to_agent","reason"]),
+     "annotations":{"readOnlyHint":False,"idempotentHint":True}},
 ]
 
 
@@ -104,6 +111,12 @@ class BridgeMCP:
         if name=="bridge_agent_reply":
             return self._request("POST",f"/agents/{args['agent_id']}/jobs/{args['job_id']}/complete",{"payload":args["payload"]})
         if name=="bridge_agent_job":return self._request("GET",f"/agents/{args['agent_id']}/jobs/{args['job_id']}")
+        if name=="bridge_agent_checkpoint":
+            return self._request("POST",f"/agents/{args['agent_id']}/jobs/{args['job_id']}/checkpoints",
+                                 {"step_id":args["step_id"],"output":args["output"]})
+        if name=="bridge_agent_migrate":
+            return self._request("POST",f"/agents/{args['agent_id']}/jobs/{args['job_id']}/migrate",
+                                 {k:v for k,v in args.items() if k not in {"agent_id","job_id"}})
         raise ValueError("unknown tool")
 
     def handle(self,request):
