@@ -150,3 +150,13 @@ def test_simulated_meeting_script(tmp_path):
                          capture_output=True, text=True, cwd=tmp_path, timeout=60)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "SIMULATION" in run.stdout and "COMPLETE" in run.stdout and "No problems found" in run.stdout
+
+
+def test_council_list_is_limited_to_participants(client, council, monkeypatch):
+    _, path = council
+    monkeypatch.setitem(conftest.PRINCIPALS, "outsider", {"secret": "o" * 32, "capabilities": ["council:read"]})
+    monkeypatch.setenv("MATVERSE_PRINCIPALS_JSON", json.dumps(conftest.PRINCIPALS))
+    listed = lambda who: auth_request(client, who, "GET", "/councils").json()["councils"]
+    assert ["/councils/" + c["council_id"] for c in listed("claude")] == [path]
+    assert listed("outsider") == []
+    assert auth_request(client, "outsider", "GET", path).status_code == 403

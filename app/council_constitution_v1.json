@@ -1,19 +1,38 @@
 {
   "schema": "matverse.agent-council.constitution.v1",
   "principles": [
-    "Every citizen speaks and votes under its own enrolled identity.",
-    "No citizen reviews work it executed.",
-    "Turns rotate so that no citizen carries the load alone.",
-    "Every speech, assignment and vote is recorded in the ledger.",
-    "Votes advise. They never grant capabilities, credentials or budget, and never bypass the gate.",
-    "Constitutional amendments take effect only when a human ratifies them."
+    "Respeito mútuo e escuta: cada cidadão fala e vota com a própria identidade.",
+    "Rodízio de funções, para que ninguém fique sobrecarregado.",
+    "Ninguém revisa o trabalho que executou.",
+    "Falas, turnos e votos ficam registrados no ledger.",
+    "O voto orienta. Ele não concede permissões, credenciais nem orçamento, e não contorna o gate.",
+    "Emendas à constituição só valem depois da ratificação de um humano."
   ],
   "offices": {
-    "coordinator": {"any_role": ["review", "workflow", "research"], "duty": "Frame the task and keep the discussion on it."},
-    "executor": {"any_role": ["code", "draft", "research"], "duty": "Run the next steps of the plan."},
-    "reviewer": {"any_role": ["review", "redteam"], "duty": "Check work done by other citizens."},
-    "scribe": {"any_role": ["draft", "curation"], "duty": "Summarize decisions and open questions."}
+    "coordinator": {
+      "any_role": ["review", "workflow", "research"],
+      "duty": "Enquadrar a tarefa e manter a conversa no tema."
+    },
+    "executor": {
+      "any_role": ["code", "draft", "research"],
+      "duty": "Executar as próximas etapas do plano."
+    },
+    "reviewer": {
+      "any_role": ["review", "redteam"],
+      "duty": "Conferir o trabalho feito por outros cidadãos."
+    },
+    "scribe": {
+      "any_role": ["draft", "curation"],
+      "duty": "Resumir decisões e questões em aberto."
+    }
   },
-  "rotation": {"max_steps_per_turn": 2, "cooldown_turns": 1},
-  "voting": {"quorum_percent": 60, "approval_percent": 50, "window_seconds": 3600}
+  "rotation": {
+    "max_steps_per_turn": 2,
+    "cooldown_turns": 1
+  },
+  "voting": {
+    "quorum_percent": 60,
+    "approval_percent": 50,
+    "window_seconds": 3600
+  }
 }

@@ -120,6 +120,8 @@ def read_council(council_id: str) -> dict[str, Any]:
                                         (council_id, c)).fetchone()["n"]} for c in council["citizens"]]
         council["messages"] = [dict(r) for r in conn.execute("""SELECT * FROM (SELECT seq,citizen,text,job_id,created_at
             FROM council_messages WHERE council_id=? ORDER BY seq DESC LIMIT 100) ORDER BY seq""", (council_id,))]
+        council["assignments"] = [dict(r) for r in conn.execute("""SELECT seq,office,citizen,task_ref,created_at
+            FROM council_assignments WHERE council_id=? ORDER BY seq DESC LIMIT 20""", (council_id,))]
         council["proposals"] = []
         for row in conn.execute("SELECT * FROM council_proposals WHERE council_id=? ORDER BY created_at", (council_id,)).fetchall():
             proposal = dict(row)
@@ -128,6 +130,18 @@ def read_council(council_id: str) -> dict[str, Any]:
                 "SELECT citizen,choice FROM council_votes WHERE proposal_id=?", (row["proposal_id"],))}
             council["proposals"].append(proposal)
         return council
+    finally:
+        conn.close()
+
+
+def list_councils(participant: str | None) -> list[dict[str, Any]]:
+    """Newest first; None lists every council."""
+    conn = _connect()
+    try:
+        ids = [r["council_id"] for r in conn.execute("SELECT council_id FROM councils ORDER BY created_at DESC")]
+        councils = [_load(conn, council_id) for council_id in ids]
+        return [{k: c[k] for k in ("council_id", "session_id", "citizens", "version", "created_at")}
+                for c in councils if participant is None or participant in c["participants"]][:100]
     finally:
         conn.close()
 
@@ -388,6 +402,11 @@ def create_route(req: CouncilCreate, principal: Principal = Depends(require_capa
             and not principal.allows("council:any"):
         raise HTTPException(403, detail="principal is not a session participant")
     return _run(create_council, req.session_id, principal.principal_id)
+
+
+@router.get("")
+def list_route(principal: Principal = Depends(require_capability("council:read"))):
+    return {"councils": list_councils(None if principal.allows("council:any") else principal.principal_id)}
 
 
 @router.get("/{council_id}")

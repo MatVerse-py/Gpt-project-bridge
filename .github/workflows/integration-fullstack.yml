@@ -67,6 +67,7 @@ jobs:
         run: |
           node --check apps/web/app.js
           node --check apps/web/core.js
+          node --check apps/web/council.js
 
   docker-smoke:
     runs-on: ubuntu-latest
