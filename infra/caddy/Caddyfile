@@ -7,7 +7,7 @@
   }
 
   @core path /core-api/*
-  handle_path @core {
+  handle_path /core-api/* {
     reverse_proxy core-api:8000
   }
 
