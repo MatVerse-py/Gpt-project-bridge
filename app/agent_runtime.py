@@ -262,7 +262,7 @@ class AgentBroker:
                 headers["anthropic-workspace-id"] = workspace
             body = {"model": s.model, "max_tokens": s.max_tokens, "messages": [{"role": "user", "content": text}]}
         elif s.spec.agent_id == "kilo":
-            url = "https://api.kilo.ai/api/gateway/chat/completions"
+            url = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
             if key is not None:
                 headers["Authorization"] = f"Bearer {key}"
             body = {"model": s.model, "max_tokens": s.max_tokens, "stream": False,
