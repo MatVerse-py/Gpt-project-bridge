@@ -165,7 +165,7 @@ def test_kilo_anonymous_is_explicit_and_free_only(monkeypatch):
     s=settings(monkeypatch,"kilo")
     def handler(req):
         assert "Authorization" not in req.headers
-        assert req.url.path=="/api/gateway/chat/completions"
+        assert str(req.url)=="https://ai-gateway.kilo.ai/api/v1/chat/completions"
         assert json.loads(req.content)["model"].endswith(":free")
         return httpx.Response(200,json={"id":"k","model":"qwen/unit-model","choices":[
             {"message":{"content":"ok"},"finish_reason":"stop"}]})
