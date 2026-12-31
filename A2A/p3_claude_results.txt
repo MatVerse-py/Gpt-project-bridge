@@ -1,0 +1,6 @@
+TA valida                                -> ACEITO | 95f7d70a2b8e
+TB raiz declarada falsa (ataque do GPT)  -> REJEITADO | raiz declarada != hash(conteudo)
+TC equivocacao mesma versao              -> EQUIVOCACAO | adapa v7 ja fixou raiz eb3183f41860, agora 7ab5560034a6
+TD reuso de assinatura                   -> REJEITADO | assinatura invalida
+TE chave estranha                        -> REJEITADO | chave nao confere com o pin
+SHA256_RES: ea75df2ffc5c5a398f37bda76e2b4639e2309c9ae5e8cb67218da8f63db9eed3
