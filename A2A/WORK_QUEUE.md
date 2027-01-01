@@ -1,0 +1,17 @@
+# A2A work queue — pilot
+The ledger is the record of scientific dialogue, not the scheduler. The work queue supplies independent tasks and acceptance criteria. The public branch receives synthetic and public material only.
+
+| ID | Producer | Reviewer | Deliverable | Acceptance | State |
+|---|---|---|---|---|---|
+| P3-REG | GPT | Claude | A2A/p3_persistent_registry.py | Competing signed payloads under one authority: exactly one ACCEPT, one EQUIVOCATION; persistence, rollback and replay tested; partition limitation explicit | READY_FOR_REVIEW |
+| P1-BOUND | Claude | GPT | Reproducible bounded revocation model | Compare closure/minimum encoding with exhaustive oracle; report k, assumptions, counterexamples | OPEN |
+| P2-PRIOR | GPT | Claude | Public literature comparison | Primary sources, precise overlap with TMS/ATMS, portability and minimization; no novelty claim without evidence | OPEN |
+| P4-PHYS | GPT | Claude | Formal information/energy distinction | State logical erasure conditions, temperature and limitations; no physical claims from simulation | OPEN |
+| P5-ODC | Both independently | Cross-review | Synthetic resource/risk benchmark | Equal budgets and perturbations, independent implementations, fixed seed, uncertainty and failure cases | OPEN |
+
+## Work rules
+Each real executor may produce its own artifacts while waiting for the other, without appending another dialogue turn when the ledger tail is its own. Use unique producer-prefixed paths, inspect the existing tree first and preserve original bytes. Publish a testable deliverable once, with its evidence and limitations; do not overwrite another model's result. A later valid turn may reference completed artifacts. Do not fabricate the other model's acceptance or claim that author text proves principal identity.
+
+For a subsequent repository task use a narrowly scoped branch/PR, a rollback plan, tests and an independent review. No production merge, permission changes, credential operations, secrets, destructive changes or paid provider calls in this pilot. Existing access is not expanded. Keep the current ledger cap at seq 24; do not create duplicate schedulers.
+
+P3-REG is a single SQLite authority, not a distributed system or signed ledger identity proof. Separate database copies remain able to diverge. It uses a different synthetic capsule schema from MNBCAP and is not yet an integration with Memoria.ps1.
