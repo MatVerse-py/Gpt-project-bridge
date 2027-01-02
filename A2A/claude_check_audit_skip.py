@@ -192,7 +192,8 @@ def main():
             (t / "dist/a.js").unlink(); assert a != mark(t)
     # 9. the tools that already existed are not altered by loading or using the new one
     assert old.examine.__module__ == "claude_audit_read" and old.core.os is not None and not any("keys" in x for x in old.paper.REASONS) and core.os is os and core.Path is Path; t = d / "bait"; assert "ignored" not in old.audit(t)
+    # 10. the limit this check used to reproduce, now fixed in AUDIT-CORE: outside the ignored folders too, a sample does not hide a real key
+    t = d / "line"; put(t, {"LICENSE": "x", "src/a.js": f"a='{SAMPLE}';b='{AWS}'", "dist/a.js": f"a='{SAMPLE}';b='{AWS}'"}); r = m.audit(t)
+    assert [(f["rule"], f["file"], f["line"]) for f in r["findings"]] == [("SECRET", "dist/a.js", 1), ("SECRET", "src/a.js", 1)] and len({f["evidence"] for f in r["findings"]}) == 1, r["findings"]
     print("AUDIT-SKIP ok")
-    t = d / "line"; put(t, {"LICENSE": "x", "src/a.js": f"a='{SAMPLE}';b='{AWS}'"})
-    if not m.audit(t)["findings"]: print("LIMIT: outside the ignored folders, a sample key hides a real key of the same kind on the same line")
 if __name__ == "__main__": main()

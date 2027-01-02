@@ -14,6 +14,7 @@ SECRETS = [("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_
            ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{20,}")),
            ("Google API key", re.compile(r"\bAIza[A-Za-z0-9_-]{35}\b")),
            ("Hugging Face token", re.compile(r"\bhf_[A-Za-z]{34}\b"))]
+KEY_BODY = re.compile(r"(\\[nr]|\s)*([A-Za-z0-9+/=]{4}|Proc-Type|DEK-Info)")
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))(?:\s+[\"'][^)]*)?\)")
 LICENSE_FILE = re.compile(r"(licen[sc]e|copying|unlicense)([.-].*)?\Z", re.I)
 LICENSE_CLAIM = re.compile(r"\b(?:MIT|Apache|GPL|BSD|MPL)\b.*\blicen[sc]e\b|\blicen[sc](?:e|a|ed)\b.*\b(?:MIT|Apache|GPL|BSD|MPL)\b", re.I)
@@ -96,10 +97,16 @@ def audit(root):
     for n, t in texts.items():
         lines, b = t.split("\n"), n.rsplit("/", 1)[-1]
         for i, l in enumerate(lines, 1):
+            near = None
             for what, rx in SECRETS:
-                m = rx.search(l)
-                if what == "private key" and m and not re.match(r"(\\[nr]|\s)*([A-Za-z0-9+/=]{4}|Proc-Type|DEK-Info)", l[m.end():] + "\n" + "\n".join(lines[i:i + 1])): continue  # a header alone is a pattern or a doc
-                if m and "EXAMPLE" not in m.group(): add("SECRET", "HIGH", "INFERRED", n, i, f"{what} pattern, {len(m.group())} characters, starts with {m.group()[:4]}…")
+                real = []                                                   # every match counts: a sample or a bare header never hides a key after it
+                for m in rx.finditer(l):
+                    if "EXAMPLE" in m.group(): continue
+                    if what == "private key":                               # a header alone is a pattern or a doc; the key starts here or on the next line
+                        near = near or "\n".join(lines[i - 1:i + 1])
+                        if not KEY_BODY.match(near, m.end()): continue
+                    real.append(m.group())
+                if real: add("SECRET", "HIGH", "INFERRED", n, i, f"{what} pattern, {len(real[0])} characters, starts with {real[0][:4]}…" + (f"; {len(real)} matches in this line" if len(real) > 1 else ""))
         if b == ".env" or b.startswith(".env.") and not re.search(r"example|sample|template|dist", b): add("ENV_FILE", "MEDIUM", "INFERRED", n, 1, "environment file stored in the folder")
         start = next((i for i, l in enumerate(lines, 1) if re.match(r"<{7} ", l)), 0)
         conflict = start and any(re.match(r">{7} ", l) for l in lines[start:])
@@ -138,7 +145,7 @@ def audit(root):
     if not has_license and not claimed: add("NO_LICENSE", "MEDIUM", "COMPUTED", ".", 0, "no license file at the root")
     for f in findings + skipped: f["file"] = redact(f["file"])
     findings.sort(key=lambda f: ({"HIGH": 0, "MEDIUM": 1, "LOW": 2}[f["severity"]], f["file"], f["line"], f["rule"], f["evidence"]))
-    return {"tool": "claude_audit_core/2", "files_read": len(texts), "skipped": sorted(skipped, key=lambda s: s["file"]), "findings": findings,
+    return {"tool": "claude_audit_core/3", "files_read": len(texts), "skipped": sorted(skipped, key=lambda s: s["file"]), "findings": findings,
             "limits": "secret detection and masking follow known patterns, review before sharing; working files only, no git history; INFERRED needs human confirmation; absence of findings is not proof of safety"}
 
 if __name__ == "__main__":

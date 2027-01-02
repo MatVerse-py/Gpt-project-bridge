@@ -1,6 +1,6 @@
 """Check AUDIT-CORE: every planted defect found at its line, nothing reported in a clean repo full of
 decoys, secrets never printed, target never executed or changed. All keys are synthetic."""
-import hashlib, json, os, tempfile
+import hashlib, json, os, random, tempfile, time
 from pathlib import Path
 from claude_audit_core import audit
 GH = "gh" + "p_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"; AWS = "AK" + "IA" + "Q7ZP2M4XK9TR5WLB"; PEM = "-----BEGIN " + "RSA PRIVATE KEY-----"
@@ -44,4 +44,26 @@ with tempfile.TemporaryDirectory() as d:
     assert ("INVALID_JSON", "bad.json", 1) in got and ("DUPLICATE_JSON_KEY", "dup.json", 1) in got and not any(f["file"] == "c.json" for f in r["findings"])
     assert {f["line"] for f in r["findings"] if f["rule"] == "UNDECLARED_DEPENDENCY"} == {1, 2, 4}
     assert any(s["file"] == "c.json" for s in r["skipped"])
+# Found by AUDIT-SKIP: only the first match of each kind in a line was examined, so a sample or a bare header hid a real key after it
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); SAMPLE = "AK" + "IA" + "IOSFODNN7" + "EXAMPLE"; AWS2 = "AS" + "IA" + "B3CD4EF5GH6JK7LM"; GH2 = "gh" + "o_" + "Zx8" * 12; ec = "-----BEGIN " + "EC PRIVATE KEY-----"
+    def secrets(text):
+        (d / "x.txt").write_text(text, encoding="utf-8"); r = audit(d); assert not any(k in json.dumps(r) for k in (AWS, AWS2, GH, GH2)), "leak"
+        return [(f["line"], f["evidence"]) for f in r["findings"] if f["rule"] == "SECRET"]
+    def says(what, size, start, n=1): return f"{what} pattern, {size} characters, starts with {start}…" + (f"; {n} matches in this line" if n > 1 else "")
+    aws, gh, pem = (lambda s, n=1: says("AWS access key id", 20, s, n)), (lambda s, n=1: says("GitHub token", 40, s, n)), (lambda z, n=1: says("private key", z, "----", n))
+    for text, want in ((f"a='{SAMPLE}';b='{AWS}'", [(1, aws("AKIA"))]), (f"b='{AWS}';a='{SAMPLE}'", [(1, aws("AKIA"))]), (f"{SAMPLE} {SAMPLE}", []), (f"\n{SAMPLE},{SAMPLE},{AWS2}\n{SAMPLE}", [(2, aws("ASIA"))]),
+                       (f"{AWS} {SAMPLE} {AWS2}", [(1, aws("AKIA", 2))]), (f"{AWS}\n{AWS2}", [(1, aws("AKIA")), (2, aws("ASIA"))]), (f"{SAMPLE} {GH} {AWS}", [(1, aws("AKIA")), (1, gh("ghp_"))]),
+                       (f"/{PEM}/; k='{ec}\\nMIIE'", [(1, pem(len(ec)))]), (f"/{PEM}/; k='{ec}", []), (f"/{PEM}/ {ec}\nMIIEabcd", [(1, pem(len(ec)))]), (f"/{PEM}/ {ec}\n\nMIIEabcd", []), (f"{PEM}MIIE {ec}MIIE", [(1, pem(len(PEM), 2))])):
+        assert secrets(text) == want, (text.replace(AWS, "K1"), secrets(text), want)
+    parts = {"sample": (SAMPLE, None), "aws": (AWS, "AWS"), "aws2": (AWS2, "AWS"), "gh": (GH, "Git"), "gh2": (GH2, "Git"), "header": (f"/{PEM}/", None), "pem": (ec + "\\nMIIE", "pri"), "word": ("x = 1", None)}
+    for seed in range(150):                                                             # the expected result comes from how the line was built, not from a search
+        g = random.Random(seed); rows = [[g.choice(list(parts)) for _ in range(g.randint(0, 5))] for _ in range(g.randint(1, 5))]; want = []
+        for i, row in enumerate(rows, 1):
+            for kind, make in (("AWS", aws), ("Git", gh), ("pri", lambda s, n: pem(len(ec), n))):
+                real = [parts[x][0] for x in row if parts[x][1] == kind]
+                if real: want.append((i, make(real[0][:4], len(real))))
+        got = secrets("\n".join(" ; ".join(parts[x][0] for x in row) for row in rows)); assert sorted(got) == sorted(want), (seed, rows, got, want)
+    for big in ((PEM + " ") * 55_000, (SAMPLE + ",") * 90_000, (PEM + " " * 30) * 30_000):   # one long line must not take quadratic time
+        start = time.time(); assert secrets(big + "\n;") == [] and time.time() - start < 5, time.time() - start
 print("AUDIT-CORE ok")
