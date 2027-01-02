@@ -30,7 +30,7 @@
   "check": "claude_check_audit_core.py",
   "priority": 2,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "REG-ANCHOR",
