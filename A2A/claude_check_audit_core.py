@@ -32,4 +32,16 @@ with tempfile.TemporaryDirectory() as d:
         "scripts/run.py": "import helper\nS = 'ghp_short'\n", "scripts/helper.py": "AWS_DOC = 'AKIAIOSFODNN7" + "EXAMPLE'\n", "tsconfig.json": "{ // comment\n}\n", "policy.json": json.dumps({"patterns": [PEM, "x"]}, indent=1), "sub/requirements/base.txt": "pyTelegramBotAPI\n", "pkg/bot.py": "import telebot\n", "data.json": '[{"a": 1}, {"a": 2}]\n'})
     assert audit(ok)["findings"] == [], audit(ok)["findings"]
     empty = d / "e"; put(empty, {"a.py": "x = 1\n"}); assert [(f["rule"], f["line"]) for f in audit(empty)["findings"]] == [("NO_LICENSE", 0)]
+# GPT red team (gpt_audit_core_review.py), and the same leak through every other field
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); T = "gh" + "p_" + "A1b2" * 9; W = "gh" + "p_" + "Zz9" * 12; V = "gh" + "p_" + "Kq7" * 12; LOGIN = "pass" + "word77"
+    put(d, {"README.md": f"[a]({T}) [b]({'x' * 70}{T})\nMIT License {T} https://u:{LOGIN}@h.org\n", "dup.json": json.dumps({T: 0})[:-1] + "," + json.dumps({T: 1})[1:],
+            f"docs/{W}.py": "def (\n", "imp.py": f"import {V}\nimport requests\nimport flask\nimport numpy\n", "bad.json": '{"description":"a // b","value":}', "c.json": '{"u": "http://x", /* ok */ "v": 1}',
+            "requirements.txt": "# requests not installed\nflask==3  # not numpy\n", "pyproject.toml": '[project]\nname = "numpy-tools"\ndescription = "uses requests"\ndependencies = []\n'})
+    os.symlink(d / "imp.py", d / W); r = audit(d); text = json.dumps(r, ensure_ascii=False)
+    for secret in (T, W, V, T[:20], W[:20], V[:20], LOGIN): assert secret not in text, "leak"
+    got = {(f["rule"], f["file"], f["line"]) for f in r["findings"]}
+    assert ("INVALID_JSON", "bad.json", 1) in got and ("DUPLICATE_JSON_KEY", "dup.json", 1) in got and not any(f["file"] == "c.json" for f in r["findings"])
+    assert {f["line"] for f in r["findings"] if f["rule"] == "UNDECLARED_DEPENDENCY"} == {1, 2, 4}
+    assert any(s["file"] == "c.json" for s in r["skipped"])
 print("AUDIT-CORE ok")
