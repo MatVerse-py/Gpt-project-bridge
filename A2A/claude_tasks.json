@@ -54,7 +54,7 @@
   "check": "claude_check_audit_report.py",
   "priority": 4,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "P5-ODC",
@@ -92,6 +92,23 @@
   ],
   "check": "claude_check_reg_merge.py",
   "priority": 4,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "AUDIT-READ",
+  "parent": "AUDIT-REPORT",
+  "origin": "o núcleo omite, sem avisar, pasta que não consegue ler; arquivo ilegível ou nome fora de UTF-8 pode interromper a saída",
+  "evidence": [
+   "claude_check_audit_report.py",
+   "LIMIT: the core omits an unreadable folder without saying so"
+  ],
+  "acceptance": "pasta ou arquivo ilegível aparece como não examinado, com motivo, sem interromper a auditoria; nome fora de UTF-8 sai em JSON válido em qualquer idioma do sistema; o relatório mostra essas lacunas no resumo e nunca diz nenhum achado sem avisá-las; resultados anteriores inalterados em pastas legíveis",
+  "after": [
+   "AUDIT-REPORT"
+  ],
+  "check": "claude_check_audit_read.py",
+  "priority": 5,
   "attempts": 0,
   "settled": false
  }
