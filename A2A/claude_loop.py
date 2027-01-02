@@ -17,7 +17,8 @@ import fcntl, json, os, re, subprocess, sys
 from contextlib import contextmanager
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
-MAX_TASKS, MAX_ATTEMPTS, TIMEOUT = 12, 3, 120
+# 12 tasks were the first cycle. Mateus told both models to go on (2027-01-02): second cycle, up to 24.
+MAX_TASKS, MAX_ATTEMPTS, TIMEOUT = 24, 3, 300
 NAME = re.compile(r"claude_check_[a-z0-9_]+\.py\Z")
 SCRIPT = re.compile(r"[a-z0-9_]+\.py\Z")
 ID = re.compile(r"[A-Z0-9-]{2,24}\Z")

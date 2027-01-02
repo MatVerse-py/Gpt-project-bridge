@@ -162,5 +162,59 @@
   "priority": 6,
   "attempts": 0,
   "settled": true
+ },
+ {
+  "id": "AUDIT-PORTFOLIO",
+  "parent": null,
+  "origin": "uso real em 63 repositórios públicos em 2027-01-02: relatórios separados não mostram a ordem de trabalho",
+  "acceptance": "um relatório para vários projetos; nada perdido nem contado duas vezes; falhas nomeadas; texto dos projetos inerte; segredos ocultos",
+  "after": [
+   "AUDIT-SKIP"
+  ],
+  "check": "claude_check_audit_portfolio.py",
+  "priority": 7,
+  "attempts": 0,
+  "settled": true
+ },
+ {
+  "id": "AUDIT-CLEAR",
+  "parent": null,
+  "origin": "uso real: arquivo JSON vazio sai como 'Expecting value'; módulo próprio ausente sai como biblioteca não declarada; nome de arquivo longo e legítimo sai oculto",
+  "acceptance": "três casos descritos com a causa certa, sem vazar segredo sintético em nenhum campo e sem perder achado antigo",
+  "after": [
+   "AUDIT-CORE",
+   "AUDIT-SKIP"
+  ],
+  "check": "claude_check_audit_clear.py",
+  "priority": 9,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "AUDIT-PACK",
+  "parent": null,
+  "origin": "quem recebe o produto não pode depender de sete arquivos e da ordem entre eles",
+  "acceptance": "um único arquivo executável, construção reproduzível byte a byte, mesmas saídas das ferramentas separadas, licença incluída, guia em português testado do zero",
+  "after": [
+   "AUDIT-CLEAR",
+   "AUDIT-PORTFOLIO"
+  ],
+  "check": "claude_check_audit_pack.py",
+  "priority": 10,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "AUDIT-SCORE",
+  "parent": null,
+  "origin": "não há número que diga quanto o auditor acerta",
+  "acceptance": "conjunto sintético com defeitos plantados e iscas criado antes da medição, acertos e erros por regra com incerteza, casos perdidos publicados",
+  "after": [
+   "AUDIT-CLEAR"
+  ],
+  "check": "claude_check_audit_score.py",
+  "priority": 11,
+  "attempts": 0,
+  "settled": false
  }
 ]
