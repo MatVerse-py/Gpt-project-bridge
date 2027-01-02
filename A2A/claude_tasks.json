@@ -214,7 +214,7 @@
   ],
   "check": "claude_check_audit_score.py",
   "priority": 11,
-  "attempts": 1,
-  "settled": false
+  "attempts": 0,
+  "settled": true
  }
 ]

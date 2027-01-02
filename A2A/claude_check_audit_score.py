@@ -63,8 +63,9 @@ def scorer(S):
     planted, decoys = ({C.key(f) for f in C.FORMS if f["kind"] == k} for k in "PD")
     table = {}
     for f in C.FORMS:
-        for v in range(C.VARIANTS): files, where = C.build(f, v); table[json.dumps({n: b.hex() for n, b in files.items()}, sort_keys=True)] = (f, v, where)
-    def look(d): return table.get(json.dumps({p.relative_to(d).as_posix(): p.read_bytes().hex() for p in Path(d).rglob("*") if p.is_file()}, sort_keys=True))
+        for v in range(C.VARIANTS): files, where = C.build(f, v); table.setdefault(json.dumps({n: b.hex() for n, b in files.items()}, sort_keys=True), []).append((f, v, where))
+    def look(d):                                                # a form with nothing that varies gives equal projects: they are told apart by the order of the visits
+        seen = table[json.dumps({p.relative_to(d).as_posix(): p.read_bytes().hex() for p in Path(d).rglob("*") if p.is_file()}, sort_keys=True)]; seen.append(seen.pop(0)); return seen[-1]
     hit = lambda f, w, rule=None, file=None, line=None: {"rule": rule or f["rule"], "file": file or w[0], "line": w[1] if line is None else line}
     def auditor(make): return lambda d: {"findings": make(*look(d)) or []}
     lost = lambda r: {x["key"] for x in r if x["kind"] == "P" and not x["found"]}; moved = lambda r: {x["key"] for x in r if x["kind"] == "P" and x["found"] and not x["line"]}; alarm = lambda r: {x["key"] for x in r if x["kind"] == "D" and x["alarm"]}; extra = lambda r: {x["key"] for x in r if x["extra"]}
@@ -119,6 +120,7 @@ def published(S):
     for title, want in (("Defeitos perdidos", names["lost"]), ("Alarmes falsos", names["alarm"]), ("Linha errada", names["line"])):
         part = next(s for s in head if s.startswith(title)); got = {f"{r}/{'D' if title.startswith('Al') else 'P'}/{n}" for r, n in re.findall(r"(?m)^- `([A-Z_]+)`: `(.+)`$", part)}; assert got == want, (title, got ^ want)
     for k, rule in extras: assert k.split("/", 2)[2] in page.split("## Avisos de outra regra")[1] and rule in page.split("## Avisos de outra regra")[1], (k, rule)
+    fixed = sum(len({json.dumps({n: b.hex() for n, b in C.build(f, v)[0].items()}, sort_keys=True) for v in range(C.VARIANTS)}) == 1 for f in C.FORMS); assert 0 < fixed < len(C.FORMS) and f"{fixed} formas" in page
     assert FROZEN in page and all(w in page for w in ("não é um teste cego", "sintétic", "95%")) and not any(k in page for k in keys if k not in FROZEN), "a generated value was published"
     assert sum(len(x) for x in names.values()) > 0
     return count
