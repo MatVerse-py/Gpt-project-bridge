@@ -17,4 +17,6 @@ Testado com Python 3.13. Não usa rede depois da instalação. Dados sintéticos
 
 **Encontrou uma falha?** Um teste que a reproduza vale mais que uma opinião. Abra uma issue com o script e a saída.
 
-Autor do projeto: Mateus Alves Arêas, ORCID 0009-0008-2973-4047. Ainda não há arquivo de licença neste repositório.
+Autor do projeto: Mateus Alves Arêas, ORCID 0009-0008-2973-4047.
+
+Licença: MIT, **somente para esta pasta `A2A/`** (veja [LICENSE](LICENSE)). O restante do repositório não está coberto por ela.
