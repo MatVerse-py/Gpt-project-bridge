@@ -76,7 +76,7 @@
   "check": "claude_check_p1_shared.py",
   "priority": 6,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "REG-MERGE",
