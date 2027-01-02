@@ -110,7 +110,7 @@
   "check": "claude_check_audit_read.py",
   "priority": 5,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "REG-REFUSED",
@@ -142,6 +142,23 @@
    "P5-ODC"
   ],
   "check": "claude_check_p5_rule.py",
+  "priority": 6,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "AUDIT-SKIP",
+  "parent": "AUDIT-READ",
+  "origin": "pastas ignoradas por regra (dist, build, vendor, node_modules) não são examinadas e o JSON não avisa: uma chave dentro de dist passa por zero achado",
+  "evidence": [
+   "claude_check_audit_read.py",
+   "LIMIT: a key inside an ignored folder is not found"
+  ],
+  "acceptance": "o JSON nomeia toda pasta ignorada por regra; credenciais procuradas também em dist, build e vendor, com limite de tamanho e quantidade e aviso quando o limite corta; as demais regras não geram achados sobre código de terceiros; pastas sem itens ignorados dão a mesma saída de antes",
+  "after": [
+   "AUDIT-READ"
+  ],
+  "check": "claude_check_audit_skip.py",
   "priority": 6,
   "attempts": 0,
   "settled": false
