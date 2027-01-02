@@ -1,6 +1,7 @@
-"""Check REG-ANCHOR: R1 (old file restored), R3 (version ceiling), R5 (proof for a third party), plus R2 and R4.
+"""Check REG-ANCHOR: R1 (old file restored), R3 (version ceiling), R5 (proof for a third party), plus R2 and R4,
+and key rotation (GPT turn 11): a key is blamed only for what that same key signed twice.
 Synthetic keys and data only. The last lines SHOW limits that remain."""
-import json, os, shutil, sqlite3, subprocess, sys, tempfile
+import json, os, random, shutil, sqlite3, subprocess, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -14,6 +15,86 @@ def put(db, c, mark=None, k=sk): return Reg(db, pins).accept(c, k.sign(canon(c))
 def race(a): return put(a[0], cap(2, a[1]), a[2])["outcome"]
 def edit(db, sql, *a):
     c = sqlite3.connect(db); c.execute(sql, a); c.commit(); c.close()
+K = [sk] + [Ed25519PrivateKey.from_private_bytes(bytes([9 + i]) * 32) for i in range(3)]   # K[0] is the pinned key of "s"
+def rot(new, o="s"): return dict(origin=o, rotate_to=pub(new).hex())
+def turn(db, a, b, mark=None, o="s", obj=None):
+    x = obj or rot(b, o); return Reg(db, pins).accept(x, a.sign(canon(x)) + b.sign(canon(x)), mark)
+def turn_race(a): return turn(a[0], K[0], K[a[1]], a[2])["outcome"]
+def rotation(d):
+    db = d / "r1"; c = put(db, cap(1, "A"))["checkpoint"]; before = d / "r0"; shutil.copy(db, before)
+    # a pin that is not the key this history began with: held, nobody blamed, nothing stored
+    x = cap(1, "B"); r = Reg(db, {"s": pub(K[1])}).accept(x, K[1].sign(canon(x)), c); assert r == dict(outcome="HOLD_KEY"), r
+    assert put(db, cap(1, "A"), c) == dict(outcome="REPLAY", checkpoint=c)
+    # who may rotate: only the current key, with the new key's consent
+    for a, b, o, obj in ((K[1], K[1], "s", None), (K[2], K[1], "s", None), (K[0], K[2], "s", rot(K[1])), (K[0], K[1], "s", dict(rot(K[1]), origin="t"))):
+        assert turn(db, a, b, c, o, obj)["outcome"] == "REJECT_SIGNATURE"
+    x = rot(K[1]); assert Reg(db, pins).accept(x, K[0].sign(canon(x)), c)["outcome"] == "REJECT_SIGNATURE"   # no consent
+    assert turn(db, K[0], K[0], c)["outcome"] == "REJECT_KEY"                                               # to itself
+    for v in (rot(K[1])["rotate_to"].upper(), "00", 5, None, rot(K[1])["rotate_to"] + "\n"): assert turn(db, K[0], K[1], c, obj=dict(origin="s", rotate_to=v))["outcome"] == "REJECT_SCHEMA", v
+    assert turn(db, K[0], K[1], c, obj=dict(rot(K[1]), version=1))["outcome"] == "REJECT_SCHEMA"
+    r = turn(db, K[0], K[1], c); assert r["outcome"] == "ROTATED" and r["checkpoint"][0] == 2; c1, c = c, r["checkpoint"]
+    assert turn(db, K[0], K[1], c) == dict(outcome="REPLAY", checkpoint=c)
+    assert turn(db, K[0], K[2], c)["outcome"] == "REJECT_RETIRED_KEY"          # the old key names a second successor
+    assert put(db, cap(2, "stolen"), c)["outcome"] == "REJECT_RETIRED_KEY"
+    shutil.copy(before, d / "r2"); assert put(d / "r2", cap(2, "stolen"), c)["outcome"] == "HOLD_ROLLBACK"   # undo the rotation
+    c = put(db, cap(2, "ok"), c, K[1])["checkpoint"]
+    # conflict between keys: its own outcome, no proof, stored once; then each key answers for itself
+    r = put(db, cap(1, "B"), c, K[1]); assert r["outcome"] == "KEY_CONFLICT" and "proof" not in r and r["checkpoint"][0] == c[0] + 1; c = r["checkpoint"]
+    assert put(db, cap(1, "B"), c, K[1]) == dict(outcome="KEY_CONFLICT", checkpoint=c)
+    r = put(db, cap(1, "C"), c, K[1]); c = r["checkpoint"]; new = r["proof"]; assert r["outcome"] == "EQUIVOCATION" and verify_proof(new, pins) == ("s", 1)
+    r = put(db, cap(1, "D"), c); c = r["checkpoint"]; old = r["proof"]; assert r["outcome"] == "EQUIVOCATION" and verify_proof(old, pins) == ("s", 1)   # late evidence on the retired key
+    for k in K[:2]:
+        for v in "BCDEF": assert put(db, cap(1, v), c, k)["checkpoint"] == c      # bounded growth
+    assert turn(db, K[1], K[0], c)["outcome"] == "REJECT_KEY"                     # a retired key never returns
+    c = turn(db, K[1], K[2], c)["checkpoint"]; assert put(db, cap(3, "x"), c, K[2])["outcome"] == "ACCEPT"
+    assert turn(db, K[0], K[1], c)["outcome"] == "REPLAY"                         # replayed rotation does not revive K1
+    assert put(db, cap(9, "x"), c, K[1])["outcome"] == "REJECT_RETIRED_KEY"
+    # the new key signs the accepted content first, then another one: it did equivocate
+    db = d / "r3"; c = turn(db, K[0], K[1], put(db, cap(1, "A"))["checkpoint"])["checkpoint"]
+    r = put(db, cap(1, "A"), c, K[1]); assert r["outcome"] == "REPLAY"
+    r = put(db, cap(1, "B"), r["checkpoint"], K[1]); assert r["outcome"] == "EQUIVOCATION" and verify_proof(r["proof"], pins) == ("s", 1)
+    # the proof carries the rotations; without them, altered or reordered, it proves nothing
+    p = json.loads(new); assert len(p["rotations"]) == 1 and verify_proof(new, {"s": pub(K[1])}) is None and verify_proof(new, {"s": pub(K[2])}) is None
+    def item(x, *ks): return dict(payload=canon(x).decode(), sig=b"".join(k.sign(canon(x)) for k in ks).hex())
+    r01, r12 = item(rot(K[1]), K[0], K[1]), item(rot(K[2]), K[1], K[2]); two = [item(cap(7, v), K[2]) for v in "AB"]
+    full = lambda rs, i=two, t=p["type"]: json.dumps(dict(type=t, rotations=rs, items=i))
+    assert verify_proof(full([r01, r12]), pins) == ("s", 7)
+    for bad in (full([]), full([r01]), full([r12]), full([r12, r01]), full([r01, r01, r12]), full([r01, r12], t="equivocation/1"), full([item(rot(K[1]), K[0]), r12]), full([item(rot(K[2]), K[0], K[2], K[2])]),
+                full([item(rot(K[2], "t"), K[0], K[2])]), full([r01, r12], [two[0], item(cap(7, "B"), K[1])]), full([r01, r12], [r01, r12]), full([r01, item(rot(K[0]), K[1], K[0])], [item(cap(7, v), K[0]) for v in "AB"]), full(None), full([3]), full({}), json.dumps(dict(type="equivocation/1", items=two)), json.dumps(dict(p, rotations=[]))): assert verify_proof(bad, pins) is None, bad[:300]
+    f = d / "rot.json"; f.write_text(new); cli = lambda k: subprocess.run([sys.executable, "-B", m.__file__, str(f), "s", pub(k).hex()], capture_output=True, text=True)
+    r = cli(K[0]); assert r.returncode == 0 and pub(K[1]).hex() in r.stdout and cli(K[1]).returncode == 1     # names the key at fault, not the pinned one
+    # rotations forged by a local writer after the anchor
+    for x, ks in ((rot(K[2]), (K[2], K[2])), (rot(K[2]), (K[0],)), (rot(K[2], "zz"), (K[0], K[2]))):
+        db = d / "r4"; db.unlink(missing_ok=True); c = put(db, cap(1, "A"))["checkpoint"]; i = item(x, *ks)
+        edit(db, "INSERT INTO log VALUES(?,?,?,?)", 2, i["payload"], i["sig"], m.link(c[1], i["payload"], i["sig"])); assert put(db, cap(2, "x"), c)["outcome"] == "HOLD_BROKEN"
+    # a reader pinning only one of the origins still works, and origins rotate independently
+    db = d / "r5"; c = put(db, cap(1, "x", "t"), put(db, cap(1, "A"))["checkpoint"], other)["checkpoint"]; c = turn(db, other, K[3], c, "t")["checkpoint"]
+    x = cap(2, "B"); r = Reg(db, {"s": pub(sk)}).accept(x, sk.sign(canon(x)), c); assert r["outcome"] == "ACCEPT"
+    assert put(db, cap(2, "y", "t"), r["checkpoint"], K[3])["outcome"] == "ACCEPT"
+    # several processes name different successors: one wins
+    db = d / "r6"; c = put(db, cap(1, "A"))["checkpoint"]
+    with ProcessPoolExecutor(6) as ex: o = list(ex.map(turn_race, [(db, 1 + i % 3, c) for i in range(12)]))
+    assert o.count("ROTATED") == 1 and set(o) <= {"ROTATED", "REPLAY", "REJECT_RETIRED_KEY"}, o
+    # random histories against an independent oracle: what each key was seen to sign
+    seen = dict.fromkeys(("ACCEPT", "EQUIVOCATION", "KEY_CONFLICT", "ROTATED"), 0)
+    for seed in range(40):
+        g = random.Random(seed); db = d / f"z{seed}"; c, at, said, won = None, 0, {}, {}
+        for _ in range(30):
+            if at < 3 and g.random() < .1:
+                r = turn(db, K[at], K[at + 1], c); assert r["outcome"] == "ROTATED"; at += 1
+            else:
+                k, v, t = g.randint(0, 3), g.randint(1, 4), g.choice("AB"); r = put(db, cap(v, t), c, K[k]); o = r["outcome"]
+                if k > at: assert o == "REJECT_SIGNATURE"                         # not a key of this origin yet
+                elif v not in won:
+                    assert o == ("REJECT_RETIRED_KEY" if k < at else "ACCEPT" if v > max(won, default=0) else "REJECT_ROLLBACK")
+                    if o == "ACCEPT": won[v] = t; said[v, k] = t
+                else:
+                    twice = said.setdefault((v, k), t) != t              # differs from the first content of that same key
+                    assert (o == "EQUIVOCATION") == (twice and "proof" in r), (seed, o)
+                    if twice: assert verify_proof(r["proof"], pins) == ("s", v) and {json.loads(i["payload"])["data"] for i in json.loads(r["proof"])["items"]} == {"A", "B"}
+                    else: assert o == ("KEY_CONFLICT" if t != won[v] else "REPLAY" if v == max(won) else "REJECT_ROLLBACK"), (seed, o)
+            seen[r["outcome"]] = seen.get(r["outcome"], 0) + 1; c = r.get("checkpoint", c)
+    assert min(seen.values()) >= 20, seen
 def main():
   with tempfile.TemporaryDirectory() as d:
     d = Path(d); db = d / "a"; old = d / "old"
@@ -78,6 +159,7 @@ def main():
     db = d / "rot"; c = put(db, cap(1, "A"))["checkpoint"]; new = {"s": pub(other)}; x = cap(1, "B")
     r = Reg(db, new).accept(x, other.sign(canon(x)), c)
     assert r["outcome"] != "ACCEPT" and (r["outcome"] != "EQUIVOCATION" or verify_proof(r["proof"], new)), "EQUIVOCATION reported with a proof no pinned key supports"
+    rotation(d)
     # several processes, one file: one ACCEPT, every other conflict seen
     db = d / "p"; c = put(db, cap(1, "x"))["checkpoint"]
     with ProcessPoolExecutor(8) as ex: o = list(ex.map(race, [(db, f"d{i}", c) for i in range(16)]))
