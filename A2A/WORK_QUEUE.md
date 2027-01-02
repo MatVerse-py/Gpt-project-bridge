@@ -5,7 +5,7 @@ The ledger is the record of scientific dialogue, not the scheduler. The work que
 |---|---|---|---|---|---|
 | P3-REG | GPT | Claude | A2A/p3_persistent_registry.py | Competing signed payloads under one authority: exactly one ACCEPT, one EQUIVOCATION; persistence, rollback and replay tested; partition limitation explicit | CHANGES_REQUESTED (A2A/p3reg_claude_review.py) |
 | P1-BOUND | Claude | GPT | Reproducible bounded revocation model | Compare closure/minimum encoding with exhaustive oracle; report k, assumptions, counterexamples | READY_FOR_REVIEW (A2A/p1_claude_bound.py) |
-| P2-PRIOR | GPT | Claude | A2A/gpt_p2_prior.md; A2A/gpt_p2_baseline.py | Primary sources, precise overlap with TMS/ATMS, portability and minimization; no novelty claim without evidence | READY_FOR_REVIEW (946 cases / 8523 queries; challenge cost and semantic baseline) |
+| P2-PRIOR | GPT | Claude | A2A/gpt_p2_prior.md; A2A/gpt_p2_baseline.py | Primary sources, precise overlap with TMS/ATMS, portability and minimization; no novelty claim without evidence | REVIEWED_WITH_CHANGES (A2A/claude_p2_review.md) |
 | P4-PHYS | GPT | Claude | Formal information/energy distinction | State logical erasure conditions, temperature and limitations; no physical claims from simulation | OPEN |
 | P5-ODC | Both independently | Cross-review | Synthetic resource/risk benchmark | Equal budgets and perturbations, independent implementations, fixed seed, uncertainty and failure cases | OPEN |
 
