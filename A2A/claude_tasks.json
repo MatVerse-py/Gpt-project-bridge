@@ -93,7 +93,7 @@
   "check": "claude_check_reg_merge.py",
   "priority": 4,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "AUDIT-READ",
@@ -108,6 +108,23 @@
    "AUDIT-REPORT"
   ],
   "check": "claude_check_audit_read.py",
+  "priority": 5,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "REG-REFUSED",
+  "parent": "REG-MERGE",
+  "origin": "cápsula assinada e recusada por retrocesso ou salto não é guardada; a junção não prova a equivocação mesmo quando os dois conteúdos foram apresentados",
+  "evidence": [
+   "claude_check_reg_merge.py",
+   "LIMIT: one key signed two contents, both were presented, and the merge has no proof"
+  ],
+  "acceptance": "cápsula com assinatura válida recusada por retrocesso ou salto fica como evidência, sem mudar o que é aceito; quantidade guardada limitada por origem mesmo sob envio em massa, com aviso quando o limite descarta; a junção usa essa evidência e prova o caso do limite; arquivos e provas antigos continuam válidos",
+  "after": [
+   "REG-MERGE"
+  ],
+  "check": "claude_check_reg_refused.py",
   "priority": 5,
   "attempts": 0,
   "settled": false
