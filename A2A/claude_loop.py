@@ -75,8 +75,15 @@ class Loop:
     def status(self):
         st = states(self.tasks, self.here); return dict(states=st, next=choose(self.tasks, st))
     def ready(self, t):
-        st = states(self.tasks, self.here)
+        st = self.only(t["after"])
         if any(st[d] != "DONE" for d in t["after"]): raise SystemExit("prerequisite is not DONE")
+    def only(self, ids):
+        """State of these tasks, running only their checks and those of everything they stand on."""
+        need, todo = set(), list(ids)
+        while todo:
+            i = todo.pop()
+            if i not in need: need.add(i); todo += self.get(i)["after"]
+        return states([t for t in self.tasks if t["id"] in need], self.here)
     def attempt(self, i):
         with self.change():
             t = self.get(i); self.ready(t)
@@ -95,7 +102,7 @@ class Loop:
         return r.returncode == 0 and text in r.stdout
     def spawn(self, parent, i, limit, acceptance, script, text):
         with self.change():
-            if states(self.tasks, self.here)[parent] != "DONE": raise SystemExit("parent is not DONE")
+            if self.only([parent])[parent] != "DONE": raise SystemExit("parent is not DONE")
             if any(t["parent"] == parent for t in self.tasks): raise SystemExit("parent already has a successor")
             if len(self.tasks) >= MAX_TASKS: raise SystemExit("HOLD_HUMAN: task limit")
             if not ID.fullmatch(i) or any(t["id"] == i for t in self.tasks) or not limit.strip() or not acceptance.strip(): raise SystemExit("invalid task")

@@ -34,6 +34,12 @@ def main():
     a = d / "claude_check_aa.py"; a.write_text(good)
     for x in ("AA", "BB", "CC"): l.settle(x)
     a.write_text(bad); assert l.status()["states"] == {"AA": "REOPENED", "BB": "WAITING", "CC": "WAITING"}
+  with tempfile.TemporaryDirectory() as d:                  # a change runs only the checks it stands on
+    d = Path(d); put(d, task("AA", 1), task("BB", 2, ["AA"]), task("CC", 3, ["BB"]), task("ZZ", 4))
+    for x in "abcz": (d / f"claude_check_{x*2}.py").write_text(f"open('ran','a').write('{x}')")
+    l = Loop(d); l.settle("AA"); l.settle("BB"); (d / "ran").write_text(""); l.attempt("CC")
+    assert sorted((d / "ran").read_text()) == ["a", "b"]
+    (d / "claude_check_aa.py").write_text(bad); assert refuses(l.attempt, "CC") and refuses(l.settle, "CC")   # a distant ancestor broke
   with tempfile.TemporaryDirectory() as d:                  # GPT: stale instances lose writes
     d = Path(d); put(d, task("AA", 1)); a, b = Loop(d), Loop(d); a.attempt("AA"); b.attempt("AA")
     assert Loop(d).get("AA")["attempts"] == 2
