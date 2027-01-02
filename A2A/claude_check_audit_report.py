@@ -131,7 +131,7 @@ def main():
     finally: os.scandir = scan
   # whatever the core can say has a Portuguese text; what it may say in the future is shown, not dropped
   src = ast.parse((HERE / "claude_audit_core.py").read_text()); calls = [c for c in ast.walk(src) if isinstance(c, ast.Call)]
-  rules = {c.args[0].value for c in calls if getattr(c.func, "id", "") == "add" and len(c.args) == 6}; assert len(rules) == 10 and rules == set(m.RULES)
+  rules = {c.args[0].value for c in calls if getattr(c.func, "id", "") == "add" and len(c.args) == 6}; assert len(rules) == 11 and rules == set(m.RULES)
   reasons = {v.value for n in ast.walk(src) if isinstance(n, ast.Dict) for k, v in zip(n.keys, n.values) if getattr(k, "value", "") == "reason" and isinstance(v, ast.Constant)}
   assert len(reasons) == 6 and reasons <= set(m.REASONS)
   f = dict(rule="NEW_`RULE", severity="CRITICAL", file="x", line=7, evidence="e|`"); f["class"] = "GUESSED"

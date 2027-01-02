@@ -23,11 +23,36 @@ ALIAS = {"yaml": "pyyaml", "sklearn": "scikit-learn", "cv2": "opencv-python", "p
 URL_LOGIN = re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")
 LONG = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
 JSON_PART = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
+EMPTY = re.compile(r"\s*\Z")
+HEX = re.compile(r"[0-9a-fA-F_-]+\Z")
+NEAR_SECRET = re.compile(r"senha|passw|pwd|secret|segredo|token|credencia|credential|(?<![a-z])(?:api)?key(?![a-z])|chave", re.I)
+def readable(s):
+    """Is a long run of letters and digits an ordinary name? Most of it must be words; in doubt the answer is no."""
+    if HEX.match(s): return False
+    if NEAR_SECRET.search(s): return False                                  # "senha_..." : what follows may be the password
+    pieces = [p for p in re.split(r"[-_+=]+", s) if p]; words = total = same = 0; last = None
+    for p in pieces:
+        same = same + 1 if len(p) == last else 1; last = len(p)
+        if same == 4: return False                                          # groups of one size: a licence key
+        numbers, humps = re.findall(r"\d+", p), re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", p)
+        if len(numbers) > 1 or any(len(n) > 8 for n in numbers) or sum(len(h) < 3 for h in humps) > 1: return False
+        good = 0
+        for h in humps:
+            word = len(h) > 3 and re.search(r"[aeiouy]", h, re.I) and not re.search(r"[^aeiouy]{5}|[aeiou]{4}", h, re.I)
+            if len(h) > 20: return False
+            good += len(h) if word else 0
+        if len(p) > 4 and not p.isdigit() and (good * 4 < len(p) * 3 or re.search(r"[A-Z]{2}", p) and re.search(r"[a-z]", p)): return False              # five or more characters must be words almost whole
+        words += good; total += len(p)
+    return len(pieces) + len(re.findall(r"[a-z][A-Z]", s)) > 2 and words * 2 >= total
+def mask(m):
+    s = m.group(); mixed = lambda x: re.search(r"[0-9]", x) and re.search(r"[A-Za-z]", x) and not readable(x)
+    if "/" not in s: return "[REDACTED]" if mixed(s) else s
+    return "/".join("[REDACTED]" if len(x) >= 32 and mixed(x) and not HEX.match(x) else x for x in s.split("/"))   # a hash in a path stays: it is how the file is found
 def redact(text):
     """Every string of the report passes here, whole, before any shortening."""
     for _, rx in SECRETS: text = rx.sub("[REDACTED]", text)
     text = URL_LOGIN.sub("[REDACTED]", text)
-    return LONG.sub(lambda m: "[REDACTED]" if re.search(r"[0-9]", m.group()) and re.search(r"[A-Za-z]", m.group()) and "/" not in m.group() else m.group(), text)
+    return LONG.sub(mask, text)
 def json_comments(t): return any(m.group()[0] == "/" for m in JSON_PART.finditer(t))
 norm = lambda s: re.sub(r"[-_.]+", "-", s).lower()
 
@@ -71,6 +96,38 @@ def imports(tree):
             else: yield from walk(c, guarded or isinstance(c, ast.Try))
     return walk(tree, False)
 
+NAMED = re.compile(r"(?<![\w.-])([A-Za-z_]\w*)\.py(?!\w)")
+STARTED = re.compile(r"\bpython3?[ \t]+(?:-[A-Za-z]+[ \t]+)*(?:\.[/\\])?([A-Za-z_]\w*)[/\\][\w./\\-]*\.py(?!\w)")
+ELSEWHERE = re.compile(r"://|(?:site|dist)-packages|[/\\]lib[/\\]python", re.I)
+LIBRARY_PY = {"discord", "web", "bottle", "six", "peewee", "sh", *ALIAS}      # libraries called name.py, or well known under another name
+def own_names(t):
+    """Modules that a pyproject.toml calls part of the project itself."""
+    try: d = tomllib.loads(t)
+    except tomllib.TOMLDecodeError: return set()
+    def at(x, *keys):
+        for k in keys: x = x.get(k) if isinstance(x, dict) else None
+        return x
+    out = [at(d, "project", "name"), at(d, "tool", "poetry", "name")]
+    for k in (("tool", "setuptools", "py-modules"), ("tool", "setuptools", "packages"), ("tool", "poetry", "packages")):
+        if isinstance(v := at(d, *k), list): out += [at(x, "include") if isinstance(x, dict) else x for x in v]
+    for k in (("project", "scripts"), ("project", "gui-scripts"), ("tool", "poetry", "scripts")):
+        if isinstance(v := at(d, *k), dict): out += v.values()
+    return {norm(re.split(r"[.:/]", x)[0]) for x in out if isinstance(x, str) and x}
+def signs(texts):
+    """{module: where the project itself speaks of it as its own file}, the first place in order of name and line."""
+    out = {}
+    for n in sorted(texts):
+        for i, l in enumerate(texts[n].split("\n"), 1):
+            if ".py" not in l: continue
+            for m in NAMED.finditer(l):
+                if m.group(1) not in out and not ELSEWHERE.search(re.split(r"[\s\"'()<>]", l[max(0, m.start() - 300):m.start()])[-1]): out[m.group(1)] = f"{n}, line {i}"
+            for m in STARTED.finditer(l): out.setdefault(m.group(1), f"{n}, line {i}")
+    return out
+def project_module(mod, named, own, declared, hidden):
+    """Where the project calls this absent module its own, or None. Nothing is said of a module that may be behind a shortcut or compiled."""
+    if mod in hidden or mod.lower() in LIBRARY_PY or norm(mod + ".py") in declared: return None
+    return re.sub("[\ud800-\udfff]", "\ufffd", named[mod]) if mod in named else "pyproject.toml" if norm(mod) in own else None
+
 def audit(root):
     root = Path(root).resolve(); texts, skipped, findings, names = {}, [], [], set()
     def add(rule, sev, cls, file, line, evidence): findings.append({"rule": rule, "severity": sev, "class": cls, "file": file, "line": line, "evidence": redact(evidence)[:140]})
@@ -88,12 +145,14 @@ def audit(root):
             if b"\0" in raw: skipped.append({"file": rel, "reason": "binary"}); continue
             texts[rel] = raw.decode("utf-8-sig", errors="replace")
     has_license = any("/" not in n and LICENSE_FILE.match(n) for n in names); claimed = False
-    declared, manifest = set(), False
+    declared, manifest, own, named = set(), False, set(), None
     for n, t in texts.items():
         b = n.rsplit("/", 1)[-1].lower()
         if re.search(r"(^|/)requirements/[^/]+\.(txt|in)\Z", n.lower()) or re.match(r"(.*requirements.*\.(txt|in)|pyproject\.toml|setup\.(py|cfg)|pipfile|environment\.ya?ml)\Z", b):
             manifest = True; declared |= dependencies(b, t)
+            if b == "pyproject.toml": own |= own_names(t)
     local = {norm(part) for n in names if n.endswith(".py") for part in n[:-3].split("/")}
+    hidden = {s["file"].rsplit("/", 1)[-1] for s in skipped if s["reason"] == "symlink"} | {n.rsplit("/", 1)[-1].split(".")[0] for n in names if n.endswith((".so", ".pyd", ".pyx"))}
     for n, t in texts.items():
         lines, b = t.split("\n"), n.rsplit("/", 1)[-1]
         for i, l in enumerate(lines, 1):
@@ -122,13 +181,15 @@ def audit(root):
                     if mod in seen or mod in sys.stdlib_module_names or norm(mod) in local: continue
                     seen.add(mod)
                     if norm(mod) not in declared and ALIAS.get(mod.lower(), norm(mod)) not in declared:
+                        if named is None: named = signs(texts)
+                        if place := project_module(mod, named, own, declared, hidden): add("MODULE_NOT_FOUND", "MEDIUM", "INFERRED", n, line, f"imports {mod}; no such file was read, and the project names it in {place}"); continue
                         add("UNDECLARED_DEPENDENCY", "MEDIUM", "INFERRED", n, line, f"imports {mod}; " + ("no declaration found in the dependency files" if manifest else "the project has no dependency file"))
         if n.endswith(".json"):
             try: json.loads(t, object_pairs_hook=unique)
             except KeyError as e: add("DUPLICATE_JSON_KEY", "MEDIUM", "COMPUTED", n, 1, f"key {e.args[0]!r} appears twice in one object")
             except json.JSONDecodeError as e:
                 if json_comments(t): skipped.append({"file": n, "reason": "JSON with comments, not checked"})
-                else: add("INVALID_JSON", "HIGH", "COMPUTED", n, e.lineno, e.msg)
+                else: add("INVALID_JSON", "HIGH", "COMPUTED", n, e.lineno, "the file is empty" if EMPTY.match(t) else e.msg)
             except RecursionError: skipped.append({"file": n, "reason": "not parsed: RecursionError"})
         if n.lower().endswith(".md"):
             fence = False
@@ -145,7 +206,7 @@ def audit(root):
     if not has_license and not claimed: add("NO_LICENSE", "MEDIUM", "COMPUTED", ".", 0, "no license file at the root")
     for f in findings + skipped: f["file"] = redact(f["file"])
     findings.sort(key=lambda f: ({"HIGH": 0, "MEDIUM": 1, "LOW": 2}[f["severity"]], f["file"], f["line"], f["rule"], f["evidence"]))
-    return {"tool": "claude_audit_core/3", "files_read": len(texts), "skipped": sorted(skipped, key=lambda s: s["file"]), "findings": findings,
+    return {"tool": "claude_audit_core/4", "files_read": len(texts), "skipped": sorted(skipped, key=lambda s: s["file"]), "findings": findings,
             "limits": "secret detection and masking follow known patterns, review before sharing; working files only, no git history; INFERRED needs human confirmation; absence of findings is not proof of safety"}
 
 if __name__ == "__main__":

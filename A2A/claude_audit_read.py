@@ -133,6 +133,7 @@ def examine(folder):
                 if entry not in r["skipped"]: r["skipped"].append(entry)
                 continue
             if f["rule"] == "UNDECLARED_DEPENDENCY" and doubt: f["evidence"] = f["evidence"].split(";")[0] + "; the declaration may be in what was not read"
+            if f["rule"] == "MODULE_NOT_FOUND" and folders: f["evidence"] = f["evidence"].split(";")[0] + "; it looks like a file of the project and may be in what was not read"
             kept.append(f)
         r["findings"] = kept; r["skipped"].sort(key=lambda s: (s["file"], s["reason"])); r["complete"] = False
     return r, gaps, mark, ignored

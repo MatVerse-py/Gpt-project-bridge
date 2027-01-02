@@ -188,7 +188,7 @@
   "check": "claude_check_audit_clear.py",
   "priority": 9,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "AUDIT-PACK",
