@@ -3,10 +3,19 @@
 - strict JSON; each YYYY-MM period evaluated once;
 - cash already proposed in an open period is not proposed again, until that period is closed;
 - append-only hash chain. Every result returns a checkpoint: store it OUTSIDE this file and pass
-  it next time. A non-empty state needs one. An older or replaced file then fails.
-Limits: with no stored checkpoint, or an old one, a rollback to that point is not seen. Closing a
-period relies on a person having reconciled it. Inputs are still declared, not verified."""
+  it next time. A non-empty state needs one. An older or replaced file then fails;
+- events after your checkpoint are unsigned, so they never count: the state is held. Recovery is a
+  person's job: review() lists them, then either keep the checkpoint it returns (all are true) or
+  discard() them (all are dropped, and only if nothing changed since the review).
+Limits: a checkpoint is trusted as given; whoever can change it, or adopts a reviewed one without
+reading, bypasses this. Discarding a true event forgets its promise. A local writer can still block
+the state. Closing a period relies on a person having reconciled it. Inputs are still declared, not
+verified. Concurrent callers holding one checkpoint: one proceeds, the others are held.
+  claude_captals_guard.py REPORT.json STATE [SEQ HASH]
+  claude_captals_guard.py --review STATE [SEQ HASH]
+  claude_captals_guard.py --discard STATE SEQ HASH TIP_SEQ TIP_HASH"""
 import hashlib, json, re, sqlite3, sys
+from pathlib import Path
 from a2a_verify import unique, bad_constant, digest
 from captals_economic_gate import evaluate
 PERIOD = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])\Z")
@@ -14,31 +23,54 @@ ZERO = "0" * 64
 def hold(why): return {"status": "HOLD", "reason": why, "spend_authorized": False}
 def link(prev, *row): return hashlib.sha256(json.dumps([prev, *row], separators=(",", ":")).encode()).hexdigest()
 
-def _locked(db, checkpoint, work):
+def _valid(mark, heads):
+    try: n, h = mark
+    except (TypeError, ValueError): return False
+    return type(n) is int and 0 <= n < len(heads) and heads[n] == h
+
+def _locked(db, checkpoint, work, recovery=False):
+    """Check chain and checkpoint under the write lock, then run work."""
     c = None
     try:
-        c = sqlite3.connect(db, timeout=10, isolation_level=None)
+        c = sqlite3.connect(Path(db).absolute().as_uri() + "?mode=rw", uri=True, timeout=10, isolation_level=None) if recovery else sqlite3.connect(db, timeout=10, isolation_level=None)
         c.execute("BEGIN IMMEDIATE")
-        c.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, kind TEXT, period TEXT, report TEXT, cents INTEGER, head TEXT)")
+        if not recovery: c.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, kind TEXT, period TEXT, report TEXT, cents INTEGER, head TEXT)")
         rows = c.execute("SELECT seq,kind,period,report,cents,head FROM events ORDER BY seq").fetchall()
         prev, heads = ZERO, [ZERO]
         for n, (seq, *row, head) in enumerate(rows, 1):
             if seq != n or link(prev, *row) != head: return hold("State chain is broken")
             prev = head; heads.append(head)
         if checkpoint is None:
-            if rows: return hold("Checkpoint required for an existing state")
-        else:
-            try: n, h = checkpoint
-            except (TypeError, ValueError): return hold("Invalid checkpoint")
-            if type(n) is not int or not 0 <= n < len(heads) or heads[n] != h: return hold("Checkpoint mismatch: state was rolled back or replaced")
+            if rows and not recovery: return hold("Checkpoint required for an existing state")
+            checkpoint = (0, ZERO)
+        if not _valid(checkpoint, heads): return hold("Checkpoint mismatch or invalid: state was rolled back or replaced")
+        if recovery: return work(c, rows, checkpoint[0], heads)
+        if checkpoint[0] != len(rows): return hold("Unconfirmed events after the checkpoint: a person must review them")
         result, row = work(rows)
         if row:
             prev = link(prev, *row); c.execute("INSERT INTO events VALUES(?,?,?,?,?,?)", (len(rows) + 1, *row, prev))
         c.execute("COMMIT")
         return dict(result, checkpoint=[len(rows) + bool(row), prev])
     except (sqlite3.Error, OSError): return hold("Storage unavailable")
+    except (TypeError, ValueError): return hold("State chain is broken")
     finally:
         if c is not None: c.close()
+
+def review(db, checkpoint=None):
+    """List what the checkpoint does not confirm, for a person. Changes nothing."""
+    def work(c, rows, n, heads):
+        return {"status": "REVIEW", "events": [dict(zip(("seq", "kind", "period", "report", "cents"), r)) for r in rows[n:]],
+                "checkpoint": [len(rows), heads[-1]], "spend_authorized": False}
+    return _locked(db, checkpoint, work, True)
+
+def discard(db, checkpoint, tip):
+    """Drop every event after checkpoint, if the state still ends at the tip that was reviewed."""
+    if checkpoint is None: return hold("Checkpoint required for an existing state")
+    def work(c, rows, n, heads):
+        if not _valid(tip, heads) or tip[0] != len(rows): return hold("State changed since the review")
+        c.execute("DELETE FROM events WHERE seq>?", (n,)); c.execute("COMMIT")
+        return {"status": "DISCARDED", "count": len(rows) - n, "checkpoint": [n, heads[n]], "spend_authorized": False}
+    return _locked(db, checkpoint, work, True)
 
 def guarded(text, db, checkpoint=None):
     try: report = json.loads(text, object_pairs_hook=unique, parse_constant=bad_constant)
@@ -66,6 +98,13 @@ def close_period(db, period, checkpoint):
     return _locked(db, checkpoint, work)
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 5): raise SystemExit("Usage: claude_captals_guard.py report.json state.sqlite [CHECKPOINT_SEQ CHECKPOINT_HASH]")
-    with open(sys.argv[1], encoding="utf-8") as f: text = f.read()
-    print(json.dumps(guarded(text, sys.argv[2], (int(sys.argv[3]), sys.argv[4]) if len(sys.argv) == 5 else None), sort_keys=True))
+    a = sys.argv[1:]
+    try:
+        marks = [(int(a[i]), a[i + 1]) for i in range(2, len(a), 2)]
+        if a[0] == "--review" and len(a) in (2, 4): r = review(a[1], *marks)
+        elif a[0] == "--discard" and len(a) == 6: r = discard(a[1], *marks)
+        elif not a[0].startswith("--") and len(a) in (2, 4):
+            with open(a[0], encoding="utf-8") as f: r = guarded(f.read(), a[1], *marks)
+        else: raise ValueError
+    except (IndexError, ValueError): raise SystemExit(__doc__)
+    print(json.dumps(r, sort_keys=True))

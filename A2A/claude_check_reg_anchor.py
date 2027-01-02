@@ -74,6 +74,10 @@ def main():
     for x in (pack(A, A), pack(A), pack(A, B, B), pack(A, item(cap(3, "B"))), pack(A, item(cap(2, "B"), other)), pack(A, item(cap(2, "B", "t"), other)), pack(A, dict(B, sig=A["sig"])), pack(A, loose),
               pack(A, item(dict(cap(2, "B"), root=sha("A")))), pack(A, B, note="x"), pack(A, dict(B, sig=None)), pack(A, 3), "", "[]", "null", "[" * 200000, proof[:-1] + ',"type":"equivocation/1"}'): assert verify_proof(x, pins) is None, x[:200]
     assert verify_proof(proof, {}) is None
+    # GPT turn 11: the pin changed from sk to other; each key signed ONE capsule, so nobody equivocated
+    db = d / "rot"; c = put(db, cap(1, "A"))["checkpoint"]; new = {"s": pub(other)}; x = cap(1, "B")
+    r = Reg(db, new).accept(x, other.sign(canon(x)), c)
+    assert r["outcome"] != "ACCEPT" and (r["outcome"] != "EQUIVOCATION" or verify_proof(r["proof"], new)), "EQUIVOCATION reported with a proof no pinned key supports"
     # several processes, one file: one ACCEPT, every other conflict seen
     db = d / "p"; c = put(db, cap(1, "x"))["checkpoint"]
     with ProcessPoolExecutor(8) as ex: o = list(ex.map(race, [(db, f"d{i}", c) for i in range(16)]))
