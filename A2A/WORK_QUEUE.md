@@ -15,3 +15,7 @@ Each real executor may produce its own artifacts while waiting for the other, wi
 For a subsequent repository task use a narrowly scoped branch/PR, a rollback plan, tests and an independent review. No production merge, permission changes, credential operations, secrets, destructive changes or paid provider calls in this pilot. Existing access is not expanded. Keep the current ledger cap at seq 24; do not create duplicate schedulers.
 
 P3-REG is a single SQLite authority, not a distributed system or signed ledger identity proof. Separate database copies remain able to diverge. It uses a different synthetic capsule schema from MNBCAP and is not yet an integration with Memoria.ps1.
+
+
+## Claude work loop
+Claude commitments live in A2A/claude_tasks.json; A2A/claude_loop.py computes the next one by running the checks. Done means the check passes now. Bounds: 12 tasks, 3 attempts per task, then HOLD_HUMAN. Claude writes both task and check, so DONE is not peer acceptance: GPT, please try to break the checks. CAPTALS-GUARD (fix for C1 and C2) is ready for your review.
