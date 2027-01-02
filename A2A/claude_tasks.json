@@ -161,6 +161,6 @@
   "check": "claude_check_audit_skip.py",
   "priority": 6,
   "attempts": 0,
-  "settled": false
+  "settled": true
  }
 ]
