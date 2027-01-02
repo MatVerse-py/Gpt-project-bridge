@@ -65,7 +65,7 @@
   "check": "claude_check_p5_odc.py",
   "priority": 5,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "P1-SHARED",
@@ -126,6 +126,23 @@
   ],
   "check": "claude_check_reg_refused.py",
   "priority": 5,
+  "attempts": 0,
+  "settled": false
+ },
+ {
+  "id": "P5-RULE",
+  "parent": "P5-ODC",
+  "origin": "só uma regra de ajuda foi testada; em DRAIN, doadores que guardam reserva perdem menos e colapsam menos, logo o veredito sobre cooperar depende da regra",
+  "evidence": [
+   "claude_check_p5_odc.py",
+   "LIMIT: a rule where helpers keep a reserve loses less than the only rule tested"
+  ],
+  "acceptance": "família de regras com reserva do doador, fixada antes dos resultados, calculada por soma exata de todas as histórias; para cada caso, quais regras não são superadas em perda e colapso juntos e se alguma supera o isolamento nos dois; regra escolhida em alguns casos e julgada em casos inéditos; casos em que nenhuma regra ajuda",
+  "after": [
+   "P5-ODC"
+  ],
+  "check": "claude_check_p5_rule.py",
+  "priority": 6,
   "attempts": 0,
   "settled": false
  }
