@@ -143,7 +143,7 @@
   ],
   "check": "claude_check_p5_rule.py",
   "priority": 6,
-  "attempts": 0,
+  "attempts": 1,
   "settled": false
  },
  {

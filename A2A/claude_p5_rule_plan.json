@@ -1,0 +1,206 @@
+{
+ "task": "P5-RULE",
+ "written": "before any loss or collapse of this family was computed, except what P5-ODC had already published: reserve 0 in the 11 known cases and reserve 12 in DRAIN",
+ "size": "first drafted with 11 reserves and 24 new cases; cut to 6 and the first 12 only because of computing time, with no result seen",
+ "model": "claude_p5_odc.py, same stock, income, shock, steps and shocks; the only change is the rule of help",
+ "rule": "a helper gives only what it holds above the reserve; reserve 0 is the rule of P5-ODC",
+ "reserves": [
+  0,
+  4,
+  8,
+  12,
+  16,
+  20
+ ],
+ "known_cases": "the 11 cases of claude_p5_odc.py",
+ "new_cases_recipe": "for i = 0..11, sha512(ascii 'SEED/rule/i') gives big-endian 32-bit numbers u0..u4; each picks option u mod length, in the order first_hit, other_hit (three agents), common, coordination, loss",
+ "options": {
+  "first_hit": [
+   10,
+   20,
+   30,
+   40,
+   50,
+   60,
+   70,
+   80,
+   90
+  ],
+  "other_hit": [
+   10,
+   15,
+   20,
+   25,
+   30,
+   35,
+   40
+  ],
+  "common": [
+   0,
+   25,
+   50,
+   75,
+   100
+  ],
+  "coordination": [
+   0,
+   1,
+   2
+  ],
+  "loss": [
+   0,
+   25,
+   50
+  ]
+ },
+ "new_cases": [
+  {
+   "name": "NEW00",
+   "hit": [
+    70,
+    40,
+    40,
+    40
+   ],
+   "common": 100,
+   "coordination": 1,
+   "loss": 50
+  },
+  {
+   "name": "NEW01",
+   "hit": [
+    80,
+    40,
+    40,
+    40
+   ],
+   "common": 50,
+   "coordination": 2,
+   "loss": 50
+  },
+  {
+   "name": "NEW02",
+   "hit": [
+    30,
+    40,
+    40,
+    40
+   ],
+   "common": 50,
+   "coordination": 2,
+   "loss": 25
+  },
+  {
+   "name": "NEW03",
+   "hit": [
+    60,
+    15,
+    15,
+    15
+   ],
+   "common": 50,
+   "coordination": 2,
+   "loss": 50
+  },
+  {
+   "name": "NEW04",
+   "hit": [
+    70,
+    40,
+    40,
+    40
+   ],
+   "common": 50,
+   "coordination": 1,
+   "loss": 0
+  },
+  {
+   "name": "NEW05",
+   "hit": [
+    10,
+    20,
+    20,
+    20
+   ],
+   "common": 25,
+   "coordination": 0,
+   "loss": 50
+  },
+  {
+   "name": "NEW06",
+   "hit": [
+    60,
+    25,
+    25,
+    25
+   ],
+   "common": 25,
+   "coordination": 1,
+   "loss": 25
+  },
+  {
+   "name": "NEW07",
+   "hit": [
+    20,
+    25,
+    25,
+    25
+   ],
+   "common": 0,
+   "coordination": 2,
+   "loss": 0
+  },
+  {
+   "name": "NEW08",
+   "hit": [
+    50,
+    15,
+    15,
+    15
+   ],
+   "common": 0,
+   "coordination": 1,
+   "loss": 0
+  },
+  {
+   "name": "NEW09",
+   "hit": [
+    70,
+    35,
+    35,
+    35
+   ],
+   "common": 25,
+   "coordination": 2,
+   "loss": 25
+  },
+  {
+   "name": "NEW10",
+   "hit": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "common": 50,
+   "coordination": 0,
+   "loss": 25
+  },
+  {
+   "name": "NEW11",
+   "hit": [
+    90,
+    10,
+    10,
+    10
+   ],
+   "common": 50,
+   "coordination": 2,
+   "loss": 0
+  }
+ ],
+ "beats": "a beats b when neither loss nor collapse is higher and at least one is lower, compared as exact integers",
+ "choice": "the reserve with the lowest sum of loss + collapse over the 11 known cases; ties: the smaller reserve",
+ "judged": "on the 12 new cases only: chosen rule against isolation, against reserve 0 and against the best reserve of each case for the same sum",
+ "no_rule_helps": "no reserve has lower loss and no reserve has lower collapse than isolation"
+}
