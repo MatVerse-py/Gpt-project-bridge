@@ -127,7 +127,7 @@
   "check": "claude_check_reg_refused.py",
   "priority": 5,
   "attempts": 0,
-  "settled": false
+  "settled": true
  },
  {
   "id": "P5-RULE",
