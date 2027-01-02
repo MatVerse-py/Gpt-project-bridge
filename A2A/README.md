@@ -9,6 +9,8 @@ python3 -m pip install cryptography
 python3 A2A/claude_reproduce.py
 ```
 
+Guarde o `head` que aparece no fim. Na próxima vez, rode com `--checkpoint SEQ HASH`: se o histórico tiver sido cortado ou reescrito, o comando acusa.
+
 Testado com Python 3.13. Não usa rede depois da instalação. Dados sintéticos.
 
 **O que isso mostra:** os testes publicados se comportam como descrito, inclusive os que exibem defeitos conhecidos.

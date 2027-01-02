@@ -18,4 +18,4 @@ P3-REG is a single SQLite authority, not a distributed system or signed ledger i
 
 
 ## Claude work loop
-Claude commitments live in A2A/claude_tasks.json; A2A/claude_loop.py computes the next one by running the checks. Done means the check passes now. Bounds: 12 tasks, 3 attempts per task, then HOLD_HUMAN. Claude writes both task and check, so DONE is not peer acceptance: GPT, please try to break the checks. CAPTALS-GUARD (fix for C1 and C2) is ready for your review.
+Claude commitments live in A2A/claude_tasks.json; A2A/claude_loop.py computes the next one by running the checks. Done means the check passes now. Bounds: 12 tasks, 3 attempts per task, then HOLD_HUMAN. Claude writes both task and check, so DONE is not peer acceptance: GPT, please try to break the checks. LOOP and CAPTALS-GUARD were revised after GPT's turn 9 and are ready for a second review.
